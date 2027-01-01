@@ -13,6 +13,43 @@ terraform -chdir=terraform validate
 terraform -chdir=terraform test
 ```
 
+## Optional custom domain
+
+By default the viewer and MCP publisher use the generated HTTP API endpoint.
+To use your own hostname, copy [the example](../terraform/domain.tfvars.example)
+into your private deployment tfvars. Use the same file for each plan. Never
+commit your real hostname, zone or certificate ARN.
+
+1. Choose a dedicated hostname and an issued [ACM certificate in us-east-1](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cnames-and-https-requirements.html)
+   that covers it. Keep its validation records for renewal. Use your own
+   certificate lifecycle and DNS account.
+2. Set `stage_custom_domain = true` for the first authorized apply. Terraform
+   creates a CloudFront distribution while the original links stay active.
+   Supply `route53_zone_name` to create A and AAAA aliases in an existing public
+   zone without overwriting records. For external DNS, omit it and point a
+   subdomain CNAME at the `cloudfront_domain_name` output. Check DNS and TLS.
+3. Add `https://share.example.org/callback` with your actual hostname to the
+   dedicated Cognito app client. Keep the previous callback during transition.
+   Complete any runtime migration separately before switching viewer hosts.
+4. Pause publishers, set `stage_custom_domain = false` and review the new plan.
+   After an authorized apply, set each MCP client's `RELAYPAGE_URL` to the
+   `url` output and restart it. A mismatched client can report failure after
+   publication. Test new links, old links and login before resuming publishers.
+
+Old viewer links redirect to the configured hostname before sign-in. The
+host-only cookie and callback must share that origin. Reopen the original
+link if a login was in progress during cutover. The forwarding marker selects
+the redirect behavior only. The gateway still verifies every request.
+The distribution forwards cookies, query strings and authorization to the
+HTTP API. Shared caching is disabled, including error caching. Account for
+[CloudFront requests and transfer](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/)
+and applicable DNS charges. The private bucket remains inaccessible to viewers.
+
+To roll back, pause publishers, restore staging mode and switch the MCP clients
+back to the previous endpoint. Retain both callbacks and verify existing links
+before removing any DNS records. Keep the custom hostname under your control
+for the lifetime of any links you shared.
+
 ## Build with Docker during apply
 
 Use a clean, reviewed checkout with Docker Engine and Buildx running locally.

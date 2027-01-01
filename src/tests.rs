@@ -6,6 +6,7 @@ use tower::ServiceExt;
 fn app() -> App {
     App {
         origin: "https://viewer.example.org".into(),
+        viewer_via_edge: None,
         store: Arc::new(Memory::new("https://viewer.example.org".into())),
         publishers: Arc::new(HashMap::from([
             (digest(b"editor"), false),
@@ -82,6 +83,73 @@ async fn read(
         parts.headers,
         body.collect().await.unwrap().to_bytes(),
     )
+}
+
+#[tokio::test]
+async fn old_viewer_links_redirect_before_login_and_edge_requests_still_check_access() {
+    let mut app = app();
+    app.viewer_via_edge = Some(true);
+    let private = upload(&app, "editor", b"private", json!({"kind":"html"})).await;
+    let _ = finish(&app, "editor", &private).await.unwrap();
+    let public = upload(
+        &app,
+        "publisher",
+        b"public",
+        json!({"kind":"html","visibility":"public"}),
+    )
+    .await;
+    let _ = finish(&app, "publisher", &public).await.unwrap();
+    for (id, expected) in [(&private, Status::FORBIDDEN), (&public, Status::OK)] {
+        let path = format!("/v/{id}");
+        let (status, headers, body) = read(&app, &path, false, None).await;
+        assert_eq!(status, Status::SEE_OTHER);
+        assert_eq!(headers["location"], format!("{}{path}", app.origin));
+        assert!(!headers.contains_key("set-cookie") && body.is_empty());
+
+        for marker in ["wrong", "1"] {
+            let request = HttpRequest::get(format!("{path}?state=discard"))
+                .header("host", "other.example.org")
+                .header("x-relaypage-edge", marker)
+                .body(Body::empty())
+                .unwrap();
+            let response = router(app.clone(), false).oneshot(request).await.unwrap();
+            if marker == "1" {
+                assert_eq!(response.status(), expected);
+            } else {
+                assert_eq!(response.status(), Status::SEE_OTHER);
+                assert_eq!(
+                    response.headers()["location"],
+                    format!("{}{path}", app.origin)
+                );
+            }
+        }
+    }
+    assert_eq!(
+        read(&app, "/v/invalid", false, None).await.0,
+        Status::NOT_FOUND
+    );
+    let expired = format!("/v/1000000000d{}", "a".repeat(32));
+    assert_eq!(read(&app, &expired, false, None).await.0, Status::GONE);
+    assert_eq!(
+        read(&app, &format!("/media/{private}"), false, None)
+            .await
+            .0,
+        Status::FORBIDDEN
+    );
+    // During staging and rollback, new links must start login on the API host.
+    app.viewer_via_edge = Some(false);
+    let path = format!("/v/{private}");
+    assert_eq!(read(&app, &path, false, None).await.0, Status::FORBIDDEN);
+    let req = HttpRequest::get(&path)
+        .header("x-relaypage-edge", "1")
+        .body(Body::empty())
+        .unwrap();
+    let response = router(app.clone(), false).oneshot(req).await.unwrap();
+    assert_eq!(response.status(), Status::SEE_OTHER);
+    assert_eq!(
+        response.headers()["location"],
+        format!("{}{path}", app.origin)
+    );
 }
 
 #[tokio::test]

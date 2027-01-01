@@ -1,14 +1,18 @@
 locals {
   environments = {
-    gateway = merge({
-      RELAYPAGE_BUCKET         = aws_s3_bucket.content.id
-      RELAYPAGE_URL            = aws_apigatewayv2_api.viewer.api_endpoint
-      RELAYPAGE_ISSUER         = var.issuer
-      RELAYPAGE_COGNITO_DOMAIN = var.cognito_domain
-      RELAYPAGE_CLIENT_ID      = var.client_id
-      RELAYPAGE_PUBLISHERS     = jsonencode(var.publishers)
-      RELAYPAGE_PUBLIC_ENABLED = tostring(var.public_enabled)
-    }, var.group == "" ? {} : { RELAYPAGE_GROUP = var.group })
+    gateway = merge(
+      {
+        RELAYPAGE_BUCKET         = aws_s3_bucket.content.id
+        RELAYPAGE_URL            = local.viewer_origin
+        RELAYPAGE_ISSUER         = var.issuer
+        RELAYPAGE_COGNITO_DOMAIN = var.cognito_domain
+        RELAYPAGE_CLIENT_ID      = var.client_id
+        RELAYPAGE_PUBLISHERS     = jsonencode(var.publishers)
+        RELAYPAGE_PUBLIC_ENABLED = tostring(var.public_enabled)
+      },
+      var.group == "" ? {} : { RELAYPAGE_GROUP = var.group },
+      var.custom_domain == null ? {} : { RELAYPAGE_EDGE = tostring(local.use_domain) }
+    )
     cleanup = {
       RELAYPAGE_BUCKET  = aws_s3_bucket.content.id
       RELAYPAGE_CLEANUP = "true"

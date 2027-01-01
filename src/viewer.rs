@@ -3,7 +3,7 @@ use axum::{
     body::{Body, Bytes},
     extract::{Path, State},
     http::{HeaderMap, Method, StatusCode as Status, header},
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Redirect, Response},
 };
 use chrono::{DateTime, Utc};
 use std::{borrow::Cow, collections::HashSet};
@@ -123,8 +123,20 @@ async fn access(
 pub async fn page(
     State(app): State<App>,
     Path(id): Path<String>,
+    method: Method,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
+    // Start login on the callback host so its host-only flow cookie survives.
+    // Staging and rollback use the API host. This marker never grants access.
+    let via_edge = headers.get("x-relaypage-edge").is_some_and(|v| v == "1");
+    if method == Method::GET
+        && app
+            .viewer_via_edge
+            .is_some_and(|expected| expected != via_edge)
+        && !expired(&id, Utc::now().timestamp())
+    {
+        return Ok(Redirect::to(&format!("{}/v/{id}", app.origin)).into_response());
+    }
     let object = access(&app, &id, &headers).await?;
     let meta = object.manifest;
     let body = match meta.kind {
