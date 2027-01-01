@@ -1,0 +1,12 @@
+/target/
+/dist/
+.env*
+*.zip
+*.tfvars
+*.tfvars.json
+*.tfstate*
+*.tfplan
+*.tfbackend
+.terraform/
+crash*.log
+.DS_Store
