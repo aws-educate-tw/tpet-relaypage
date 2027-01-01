@@ -224,3 +224,81 @@ run "reject_mutable_image" {
   }
   expect_failures = [docker_registry_image.runtime]
 }
+
+run "default_domain" {
+  command = plan
+  assert {
+    condition = (
+      output.url == "https://viewer.example.org" && output.cloudfront_domain_name == null &&
+      length(aws_cloudfront_distribution.viewer) == 0 && length(aws_route53_record.viewer) == 0 &&
+      !contains(keys(local.environments.gateway), "RELAYPAGE_EDGE")
+    )
+    error_message = "Without a domain, keep the generated endpoint and create no DNS or CDN resources."
+  }
+}
+
+run "stage_external_dns" {
+  command = plan
+  variables {
+    custom_domain              = "share.example.org"
+    cloudfront_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/00000000-0000-0000-0000-000000000000"
+    stage_custom_domain        = true
+  }
+  assert {
+    condition = (
+      length(aws_cloudfront_distribution.viewer) == 1 && length(aws_route53_record.viewer) == 0 &&
+      output.callback_url == "https://viewer.example.org/callback" &&
+      local.environments.gateway.RELAYPAGE_URL == "https://viewer.example.org" &&
+      local.environments.gateway.RELAYPAGE_EDGE == "false"
+    )
+    error_message = "Staging must keep login on the old host until external DNS is ready."
+  }
+}
+
+run "custom_viewer" {
+  command = plan
+  variables {
+    custom_domain              = "share.example.org"
+    cloudfront_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/00000000-0000-0000-0000-000000000000"
+    route53_zone_name          = "example.org"
+  }
+  assert {
+    condition = (
+      output.url == "https://share.example.org" && output.callback_url == "${output.url}/callback" &&
+      local.environments.gateway.RELAYPAGE_URL == output.url && local.environments.gateway.RELAYPAGE_EDGE == "true" &&
+      length(aws_route53_record.viewer) == 2 && alltrue([for r in aws_route53_record.viewer : r.name == var.custom_domain && !r.allow_overwrite]) &&
+      one(aws_cloudfront_distribution.viewer[0].aliases) == var.custom_domain &&
+      one(aws_cloudfront_distribution.viewer[0].origin).domain_name == "viewer.example.org" &&
+      one(one(aws_cloudfront_distribution.viewer[0].origin).custom_header).value == "1" &&
+      data.aws_cloudfront_cache_policy.disabled[0].name == "Managed-CachingDisabled" &&
+      data.aws_cloudfront_origin_request_policy.gateway[0].name == "Managed-AllViewerExceptHostHeader" &&
+      alltrue([for r in aws_cloudfront_distribution.viewer[0].custom_error_response : r.error_caching_min_ttl == 0])
+    )
+    error_message = "DNS, viewer, MCP and callback must agree without shared caching."
+  }
+}
+
+run "reject_url_as_hostname" {
+  command = plan
+  variables {
+    custom_domain              = "https://*.example.org/path"
+    cloudfront_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/00000000-0000-0000-0000-000000000000"
+  }
+  expect_failures = [var.custom_domain]
+}
+
+run "reject_missing_certificate" {
+  command = plan
+  variables { custom_domain = "share.example.org" }
+  expect_failures = [var.cloudfront_certificate_arn]
+}
+
+run "reject_wrong_zone" {
+  command = plan
+  variables {
+    custom_domain              = "unrelatedexample.org"
+    cloudfront_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/00000000-0000-0000-0000-000000000000"
+    route53_zone_name          = "example.org"
+  }
+  expect_failures = [var.route53_zone_name]
+}

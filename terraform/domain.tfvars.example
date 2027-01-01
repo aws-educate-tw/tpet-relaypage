@@ -1,0 +1,6 @@
+# Copy into private tfvars and replace the examples with your own values.
+# Omit all settings to keep the default HTTP API hostname.
+custom_domain              = "share.example.org"
+cloudfront_certificate_arn = "arn:aws:acm:us-east-1:000000000000:certificate/00000000-0000-0000-0000-000000000000"
+route53_zone_name          = "example.org" # Omit for external DNS.
+stage_custom_domain        = true          # Switch to false after DNS, TLS and callback setup.

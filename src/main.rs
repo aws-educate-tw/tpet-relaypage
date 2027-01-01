@@ -25,6 +25,7 @@ use subtle::ConstantTimeEq;
 #[derive(Clone)]
 struct App {
     origin: String,
+    viewer_via_edge: Option<bool>,
     store: Arc<dyn Storage>,
     publishers: Arc<HashMap<String, bool>>,
     public: bool,
@@ -236,6 +237,7 @@ async fn local() -> Result<()> {
     let store = Arc::new(Memory::new(origin.clone()));
     let app = App {
         origin: origin.clone(),
+        viewer_via_edge: None,
         store: store.clone(),
         auth: auth::Auth::from_env(&origin)?,
         publishers: Arc::new(HashMap::from([(digest(key.as_bytes()), true)])),
@@ -281,6 +283,10 @@ async fn cloud() -> Result<()> {
     let app = App {
         auth: auth::Auth::from_env(&origin)?,
         origin,
+        viewer_via_edge: env::var("RELAYPAGE_EDGE")
+            .ok()
+            .map(|s| s.parse())
+            .transpose()?,
         store,
         dev_reader: None,
         publishers: Arc::new(serde_json::from_str(&env::var("RELAYPAGE_PUBLISHERS")?)?),
