@@ -78,10 +78,11 @@ Previously downloaded bytes cannot be recalled.
 
 1. [Configure Cognito](docs/identity.md) for a dedicated viewer origin. A group
    can restrict the audience across all private links.
-2. [Build the Lambda zip and review the Terraform plan](docs/infrastructure.md).
-   The stack creates an HTTP API, two on-demand Lambda functions, private S3
-   storage and an hourly EventBridge rule. It needs no database, persistent
-   server, NAT gateway or custom domain.
+2. [Review the Terraform plan with local Docker running](docs/infrastructure.md).
+   Applying it builds and pushes one Linux arm64 image to private ECR. Two
+   on-demand Lambda functions run that digest behind an HTTP API and an hourly
+   EventBridge rule. S3 stores the content. Existing installations should read
+   the [migration steps](docs/infrastructure.md#upgrading-existing-functions) first.
 3. [Connect the MCP process](docs/mcp.md) with an independent publisher token.
 4. Run the documented live checks in an authorized environment with synthetic data
    before sharing sensitive material. Local tests do not certify a live deployment.

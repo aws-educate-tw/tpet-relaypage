@@ -15,5 +15,5 @@ output "bucket" {
 
 output "cleanup_function" {
   description = "Name of the scheduled retention function."
-  value       = aws_lambda_function.cleanup.function_name
+  value       = module.function["cleanup"].lambda_function_name
 }

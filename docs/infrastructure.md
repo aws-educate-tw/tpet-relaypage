@@ -4,7 +4,7 @@ The stack uses one HTTP API, two on-demand arm64 Lambda functions, one private S
 
 ## Check the stack without AWS credentials
 
-Use Terraform 1.17.3. The checked-in lock file pins the providers. Initialization downloads the provider from the registry. Tests use a mock provider, plan-only runs and a local placeholder for the Lambda zip.
+Use Terraform 1.17.3. The checked-in lock file pins the providers. Initialization downloads providers and the Lambda module. Plan-only tests use mocked AWS and Docker providers.
 
 ```sh
 terraform -chdir=terraform fmt -check -recursive
@@ -13,21 +13,60 @@ terraform -chdir=terraform validate
 terraform -chdir=terraform test
 ```
 
-## Package the Rust functions
+## Build with Docker during apply
 
-Use the following from the repository root with rustup and uv in a dedicated
-build directory. The build uses Zig to cross-compile a static
-Linux arm64 executable for the Lambda custom runtime. It creates a local
-`bootstrap.zip` and never uploads it.
+Use a clean, reviewed checkout with Docker Engine and Buildx running locally.
+Prefer a native arm64 builder. Other hosts need working Linux ARM emulation.
+Check `docker buildx inspect --bootstrap` for `linux/arm64`. The runtime image
+contains the Rust executable and CA certificates. The container runs as a
+non-root user. CI uses the Lambda runtime interface emulator without AWS access.
 
-```sh
-rustup target add aarch64-unknown-linux-musl
-uv run --with cargo-zigbuild==0.25.1 --with ziglang==0.17.1 scripts/package.sh
-```
+The [Docker provider](https://registry.terraform.io/providers/kreuzwerker/docker/4.7.0/docs/resources/image)
+builds one Linux arm64 image when the Dockerfile, context rules, Rust manifests,
+lockfile or included source files change. Terraform pushes it to a private
+immutable ECR repository in the deployment Region. Each release gets a fresh
+tag, even on a source revert. Both [Lambda modules](https://registry.terraform.io/modules/terraform-aws-modules/lambda/aws/8.13.4)
+use the registry digest. The deployer needs ECR authorization and image upload
+access. An [ephemeral ECR token](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/ephemeral-resources/ecr_authorization_token)
+keeps Docker credentials out of state and saved plans.
+
+Use the same checkout, path and Docker context for plan and apply. Pin the
+reviewed commit and check for untracked or ignored files in the build inputs.
+Terraform reads the context at apply time. Discard a plan if any input changes.
+The new digest becomes known after the push. Verify that both functions report
+the same `Code.ResolvedImageUri` and the expected architecture. Keep this
+evidence private. A second plan with the same inputs and local image should be empty.
+
+### Upgrading existing functions
+
+AWS [requires new functions when changing package type](https://docs.aws.amazon.com/lambda/latest/dg/images-create.html).
+The image functions have distinct names. For a first migration, retain the old
+function definitions and their original artifact in a private deployment overlay.
+Keep the old permission resources at their original addresses alongside the new pair.
+During staging, override only the integration URI and the schedule target ARN
+to keep traffic on the old pair. Verify the saved plan preserves the existing
+API, bucket, login callback, roles and old functions. Stop on unexpected deletes.
+
+Test the new pair directly with synthetic events. Review a second plan that
+removes the two routing overrides. Verify the same viewer links, login flow
+and exactly one cleanup target. Rehearse switching back by restoring the
+overrides. Retire old functions only in a separately approved cleanup after
+acceptance. Keep private deployment inputs outside the Docker context.
+
+### Runtime choices
+
+The [Lambda Web Functions runtime list](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-runtimes.html)
+does not include Rust. Event Functions support this image and preserve the
+HTTP API. [HTTP APIs](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-vs-rest.html)
+buffer responses. Each MP4 range still gets a fresh access and expiry check.
+Measure cold starts before enabling [SnapStart](https://docs.aws.amazon.com/lambda/latest/dg/snapstart.html).
+Budget for cache and restore charges and verify snapshot-safe initialization.
+A [customer-managed runtime](https://aws.amazon.com/about-aws/whats-new/2026/11/aws-lambda-customer-managed-runtimes/)
+is useful for a fleet with shared runtime updates. Here both functions run the same binary.
 
 ## Prepare a deployment
 
-1. Build the cloud gateway for Linux arm64 with the `cloud` feature. Put the executable named `bootstrap` at the root of `bootstrap.zip` in the repository root. Override `lambda_zip` for another path relative to `terraform/`.
+1. Start Docker and verify the clean source revision and intended AWS Region. Use an isolated working directory for each environment.
 2. Create an independent, high-entropy token for each trusted publisher, using at least 32 random bytes. Store each token in the corresponding [agent's secret store](mcp.md). The private Terraform input takes only the lowercase SHA-256 hex digest of the exact token string, with no trailing newline. For an already injected token, compute the digest with `printf '%s' "$RELAYPAGE_TOKEN" | openssl dgst -sha256` in a private shell with tracing disabled.
 3. Prepare a private variables file outside the repository. Replace the fictional values below. Add entries to `publishers` using the form `"<digest>" = false` for private-only access. Set a grant to `true` only for publishers approved to share publicly. Up to 32 entries are supported to keep the configuration within [Lambda's environment size limit](https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html). Keep the group restriction when the pool allows outside users to register.
 4. Use separate protected state for each environment. The default local backend writes sensitive data to disk. Keep state, plans, inputs and diagnostic logs private. Use a protected, encrypted backend with locking for shared deployments.
@@ -52,7 +91,7 @@ terraform -chdir=terraform plan -var-file="$PRIVATE_DIR/relaypage.tfvars" -out="
 terraform -chdir=terraform show "$PRIVATE_DIR/relaypage.tfplan"
 ```
 
-Check the artifact hash, five default tags, IAM permissions, retention rules, target Region and any replacements or deletions. Apply only the approved plan using `terraform -chdir=terraform apply "$PRIVATE_DIR/relaypage.tfplan"`. Register the exact `callback_url` output with the dedicated app client. Use the `url` output as the MCP gateway origin. The stack does not edit Cognito.
+Check the build inputs and source hash, five default tags, IAM permissions, retention rules, target Region and any replacements or deletions. Apply only the approved plan using `terraform -chdir=terraform apply "$PRIVATE_DIR/relaypage.tfplan"`. Register the exact `callback_url` output with the dedicated app client. Use the `url` output as the MCP gateway origin. The stack does not edit Cognito.
 
 ## Storage and recovery
 
@@ -69,7 +108,7 @@ Archives use S3 Standard and remain until manually deleted by default. Set `arch
 - **Cleanup failure.** Check the cleanup function's Errors, Duration and Throttles, plus EventBridge FailedInvocations. Each run inspects up to 100 oldest live keys. An incomplete retirement leaves the expired live key for retry. Correct the permissions or service problem, then let the next run retry. For an authorized backlog drain, invoke the `cleanup_function` output with an empty JSON object, one run at a time. Check that the oldest due keys advance. A persistent error or more than 100 expirations per hour can delay physical removal. Already delivered bytes cannot be recalled.
 - **Publisher revocation.** Remove the digest, apply the reviewed update and verify that fresh upload and publish requests fail. A previously issued upload ticket may still stage bytes until it expires. Removing a publisher leaves existing links intact.
 - **Emergency public pause.** Set `public_enabled = false`, review and apply the configuration, then verify denial on an existing public link and a new public publish. This switch affects every public link. Re-enabling it can expose previously published, unexpired links again. Resolve unwanted publications before restoring access.
-- **Code rollback.** Rebuild a known-good revision, plan with that zip and the current access and retention settings, then review before applying. Verify both functions. A code rollback cannot recover deleted data.
+- **Code rollback.** Restore a known-good source revision, preserve the current access and retention settings and review the new build and routing plan. Keep the previous digest available in ECR for a direct rollback via a reviewed Terraform image URI override. Verify both functions. A code rollback cannot recover deleted data.
 
 ### Take down one link
 
@@ -114,6 +153,7 @@ There is no provisioned concurrency, dedicated server, NAT gateway or required c
 | --- | --- |
 | [API Gateway](https://aws.amazon.com/api-gateway/pricing/) and [Lambda](https://aws.amazon.com/lambda/pricing/) | HTTP requests, transfer out, invocation count and duration at 512 MiB. Seeks and replays increase requests. |
 | [S3](https://aws.amazon.com/s3/pricing/) | Stored GB-months across all three prefixes, PUT, COPY, LIST, HEAD and range GET requests. |
+| [ECR](https://aws.amazon.com/ecr/pricing/) | Stored image layers and applicable scan charges. Retain deployed and rollback digests. Remove obsolete images only after checking all consumers. |
 | [Cognito](https://aws.amazon.com/cognito/pricing/) | Monthly active readers, federation and any configured messaging features. |
 | [EventBridge](https://aws.amazon.com/eventbridge/pricing/) and [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) | Schedule activity, retries and log ingestion. Function logs have seven-day retention. API access logs are disabled. |
 

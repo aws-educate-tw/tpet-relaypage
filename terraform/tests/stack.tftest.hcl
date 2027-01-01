@@ -1,4 +1,11 @@
 mock_provider "aws" {
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "registry.example.org/relaypage-test" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+
   override_during = plan
 
   mock_resource "aws_s3_bucket" {
@@ -28,8 +35,6 @@ variables {
   client_id      = "exampleclient"
   group          = "readers"
   publishers     = { (sha256("test-only")) = false }
-  # Hash this local file as a placeholder for the deployment bundle.
-  lambda_zip = "tests/stack.tftest.hcl"
 }
 
 run "private_defaults" {
@@ -61,10 +66,10 @@ run "private_defaults" {
   assert {
     condition = (
       output.callback_url == "https://viewer.example.org/callback" &&
-      aws_lambda_function.gateway.environment[0].variables.RELAYPAGE_PUBLIC_ENABLED == "false" &&
-      aws_lambda_function.gateway.environment[0].variables.RELAYPAGE_GROUP == "readers" &&
-      !contains(keys(aws_lambda_function.cleanup.environment[0].variables), "RELAYPAGE_PUBLISHERS") &&
-      aws_lambda_function.cleanup.environment[0].variables.RELAYPAGE_CLEANUP == "true" &&
+      local.environments.gateway.RELAYPAGE_PUBLIC_ENABLED == "false" &&
+      local.environments.gateway.RELAYPAGE_GROUP == "readers" &&
+      !contains(keys(local.environments.cleanup), "RELAYPAGE_PUBLISHERS") &&
+      local.environments.cleanup.RELAYPAGE_CLEANUP == "true" &&
       aws_cloudwatch_event_rule.cleanup.schedule_expression == "rate(1 hour)" &&
       aws_apigatewayv2_integration.gateway.payload_format_version == "2.0"
     )
@@ -107,8 +112,8 @@ run "explicit_opt_ins" {
 
   assert {
     condition = (
-      aws_lambda_function.gateway.environment[0].variables.RELAYPAGE_PUBLIC_ENABLED == "true" &&
-      !contains(keys(aws_lambda_function.gateway.environment[0].variables), "RELAYPAGE_GROUP") &&
+      local.environments.gateway.RELAYPAGE_PUBLIC_ENABLED == "true" &&
+      !contains(keys(local.environments.gateway), "RELAYPAGE_GROUP") &&
       anytrue([for rule in aws_s3_bucket_lifecycle_configuration.content.rule :
         one(rule.filter).prefix == "archive/" && one(rule.expiration).days == 30
       ])
@@ -170,4 +175,52 @@ mock_provider "docker" {
   mock_resource "docker_registry_image" {
     defaults = { sha256_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
   }
+}
+
+run "image_delivery" {
+  override_resource {
+    target          = module.function["gateway"].aws_lambda_function.this[0]
+    override_during = plan
+    values          = { invoke_arn = "arn:aws:apigateway:us-west-2:lambda:path/example" }
+  }
+  override_resource {
+    target          = module.function["cleanup"].aws_lambda_function.this[0]
+    override_during = plan
+    values          = { arn = "arn:aws:lambda:us-west-2::function:relaypage-test-cleanup-image" }
+  }
+
+  command = plan
+  assert {
+    condition = (
+      aws_ecr_repository.runtime.image_tag_mutability == "IMMUTABLE" &&
+      docker_registry_image.runtime.keep_remotely &&
+      one(docker_image.runtime.build).platform == "linux/arm64" &&
+      one(docker_image.runtime.build).provenance == "false" &&
+      contains(local.inputs, "src/main.rs") && contains(local.inputs, "src/viewer.html") &&
+      terraform_data.release.triggers_replace == local.source_hash &&
+      docker_image.runtime.triggers.source == docker_registry_image.runtime.triggers.source &&
+      local.image_uri == "registry.example.org/relaypage-test@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    )
+    error_message = "Both functions require one retained, digest-pinned arm64 image."
+  }
+
+  assert {
+    condition = (
+      aws_lambda_permission.gateway_image.function_name == "relaypage-test-gateway-image" &&
+      aws_lambda_permission.cleanup_image.function_name == "relaypage-test-cleanup-image" &&
+      aws_cloudwatch_event_target.cleanup.arn == module.function["cleanup"].lambda_function_arn &&
+      aws_apigatewayv2_integration.gateway.integration_uri == module.function["gateway"].lambda_function_invoke_arn
+    )
+    error_message = "The HTTP API and schedule must call their respective functions."
+  }
+}
+
+run "reject_mutable_image" {
+  command = plan
+  override_resource {
+    target          = docker_registry_image.runtime
+    override_during = plan
+    values          = { sha256_digest = "latest" }
+  }
+  expect_failures = [docker_registry_image.runtime]
 }
