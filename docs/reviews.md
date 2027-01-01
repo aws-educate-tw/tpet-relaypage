@@ -12,7 +12,8 @@ These are maintainer instructions. This workflow alone cannot enforce a merge ga
 Review stays off until the repository owner approves access and usage charges.
 
 1. Add this repository to the existing Codex GitHub App installation and enable
-   code review. Request a review with `@codex review` on the PR.
+   code review. Use either automatic reviews or one `@codex review` request per
+   revision. Check for existing activity before requesting a review.
 2. Have an administrator review AWS OIDC trust for the immutable repository ID,
    the `review.yml` workflow on `main`, the `workflow_run` event and STS audience.
    Grant a dedicated role only `bedrock:InvokeModel` for the
@@ -30,7 +31,10 @@ Codex's result before merging it. Keep it open if either reviewer is unavailable
 ## Coverage and cost
 
 A successful Validate run for a same-repository PR can trigger one billed Bedrock
-request for redacted public patches. Reruns may incur another charge. Check for
+request for redacted public patches. Only the first attempt of a single
+validation run for each head is eligible. Reruns and duplicate validations
+cannot trigger a second inference, even if reporting failed. Stop on an
+incomplete review and investigate before preparing a new revision. Check for
 accidental sensitive content before pushing. Redaction is only a precaution.
 The review job never runs code from the PR. A separate job comments on the
 reviewed SHA without AWS access. Neither job approves, merges or deploys.

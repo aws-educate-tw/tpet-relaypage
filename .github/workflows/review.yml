@@ -13,6 +13,8 @@ jobs:
   review:
     if: >-
       vars.RELAYPAGE_OPUS == 'enabled' &&
+      github.run_attempt == 1 &&
+      github.event.workflow_run.run_attempt == 1 &&
       github.repository == 'aws-educate-tw/tpet-relaypage' &&
       github.ref == 'refs/heads/main' &&
       github.event.workflow_run.path == '.github/workflows/ci.yml' &&
@@ -70,10 +72,13 @@ jobs:
           if (pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "main"
                   or pr["head"]["sha"] != head or pr["base"]["sha"] != base):
               raise SystemExit("Stale or draft pull request")
-          latest = get(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=1")["workflow_runs"][0]
+          history = get(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=2")
+          if history["total_count"] != 1 or len(history["workflow_runs"]) != 1:
+              raise SystemExit("Ambiguous or repeated validation for this revision")
+          latest = history["workflow_runs"][0]
           if any(latest[key] != run[key] for key in ("id", "run_attempt", "conclusion")):
               raise SystemExit("Superseded CI result")
-          marker = f"<!-- opus-review:{head}:{base} -->"
+          marker = f"<!-- opus-review:{head}:"
           reviews = get(path + "/reviews?per_page=100")
           if len(reviews) == 100 or any(r["user"]["login"] == "github-actions[bot]" and r["body"].startswith(marker) for r in reviews):
               raise SystemExit("Review already exists or review history is too long")
