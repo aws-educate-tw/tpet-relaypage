@@ -103,6 +103,7 @@ cargo clippy --locked --all-features --all-targets -- -D warnings
 cargo test --locked --all-features
 cargo build --locked
 uv run scripts/smoke.py
+uv run scripts/test_release.py
 ```
 
 For a real playback check, install Chrome and FFmpeg with libx264.
@@ -111,6 +112,25 @@ a silent test clip locally and checks playback, seeking, iframe isolation,
 desktop and mobile layout. It saves a synthetic screenshot to `target/example.png`.
 The [infrastructure checks](docs/infrastructure.md#check-the-stack-without-aws-credentials)
 use Terraform mock providers.
+
+## Source releases
+
+For a feature or fix, bump the stable package version in `Cargo.toml`, refresh
+`Cargo.lock` with Cargo and review both files together. The first release is
+`v0.1.0`. Keep the same version for changes that should wait for the next
+release. Run `uv run scripts/test_release.py` to check the policy offline.
+
+After both [GitHub reviews](docs/reviews.md), merge through GitHub using a
+maintainer account so the push to `main` triggers Validate. Only this repository
+publishes automatically. Once the Rust, Terraform and arm64 image checks pass,
+a separate job with repository contents write access tags the validated commit
+and verifies the GitHub Release. It uses GitHub's source archives. It has no
+deployment credentials. Cloud rollout and verification are separate steps.
+
+Publication is serialized. An already published version is skipped. If a run
+stops after creating the tag, inspect the tag and rerun the failed job while
+the same commit is still on `main`. If `main` advanced, review a version bump
+in a new PR. Never move a tag or overwrite an existing release.
 
 ## License
 
