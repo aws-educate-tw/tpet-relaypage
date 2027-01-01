@@ -4,7 +4,7 @@ The stack uses one HTTP API, two on-demand arm64 Lambda functions, one private S
 
 ## Check the stack without AWS credentials
 
-Use Terraform 1.16.0. The checked-in lock file pins the AWS provider. Initialization downloads the provider from the registry. Tests use a mock provider, plan-only runs and a local placeholder for the Lambda zip.
+Use Terraform 1.17.3. The checked-in lock file pins the providers. Initialization downloads the provider from the registry. Tests use a mock provider, plan-only runs and a local placeholder for the Lambda zip.
 
 ```sh
 terraform -chdir=terraform fmt -check -recursive
@@ -15,15 +15,14 @@ terraform -chdir=terraform test
 
 ## Package the Rust functions
 
-Use the following from the repository root with Rust 1.97 and a disposable
-Python virtual environment. The build uses Zig to cross-compile a static
+Use the following from the repository root with rustup and uv in a dedicated
+build directory. The build uses Zig to cross-compile a static
 Linux arm64 executable for the Lambda custom runtime. It creates a local
 `bootstrap.zip` and never uploads it.
 
 ```sh
 rustup target add aarch64-unknown-linux-musl
-python3 -m pip install cargo-zigbuild==0.25.1 ziglang==0.14.1
-scripts/package.sh
+uv run --with cargo-zigbuild==0.25.1 --with ziglang==0.17.1 scripts/package.sh
 ```
 
 ## Prepare a deployment
