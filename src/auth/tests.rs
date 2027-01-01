@@ -117,8 +117,7 @@ async fn login_binds_callback_and_pkce_to_the_browser() {
     }
 }
 
-#[tokio::test]
-async fn signed_session_requires_the_right_pool_client_group_and_nonce() {
+fn signing_fixture() -> (Cognito, Header, EncodingKey) {
     // Test keys exist only in this process.
     let private = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
     let signer = EncodingKey::from_rsa_der(private.to_pkcs1_der().unwrap().as_bytes());
@@ -127,13 +126,86 @@ async fn signed_session_requires_the_right_pool_client_group_and_nonce() {
         "n":B64.encode(private.n().to_bytes_be()), "e":B64.encode(private.e().to_bytes_be())
     }]}))
     .unwrap();
-    let provider = Arc::new(provider());
-    *provider.keys.lock().await = KeyCache {
+    let mut provider = provider();
+    *provider.keys.get_mut() = KeyCache {
         loaded: Some((Instant::now(), set)),
         last_attempt: Some(Instant::now()),
     };
     let mut header = Header::new(Algorithm::RS256);
     header.kid = Some("test".to_owned());
+    (provider, header, signer)
+}
+
+#[tokio::test]
+async fn callback_exchanges_the_code_and_opens_the_original_view() {
+    use axum::{Form, Json, Router, routing::post};
+    use std::collections::HashMap;
+
+    let (mut provider, header, signer) = signing_fixture();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // Only this test instance uses a plaintext loopback token endpoint.
+    provider.domain = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    provider.http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let auth = Auth(Some(Arc::new(provider)));
+    let login = auth.authorize(&HeaderMap::new(), ID).await.unwrap_err();
+    let flow = login.headers()[SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let location = Url::parse(login.headers()[LOCATION].to_str().unwrap()).unwrap();
+    let params = location.query_pairs().collect::<HashMap<_, _>>();
+    let challenge = params["code_challenge"].to_string();
+    let claims = json!({
+        "iss":ISSUER, "aud":"exampleclient", "sub":"example-user", "exp":get_current_timestamp()+300,
+        "token_use":"id", "nonce":params["nonce"], "cognito:groups":["readers"]
+    });
+    let token = encode(&header, &claims, &signer).unwrap();
+    let app = Router::new().route(
+        "/oauth2/token",
+        post(
+            move |Form(grant): Form<HashMap<String, String>>| async move {
+                assert_eq!(grant.len(), 5);
+                assert_eq!(grant["grant_type"], "authorization_code");
+                assert_eq!(grant["client_id"], "exampleclient");
+                assert_eq!(grant["redirect_uri"], "https://viewer.example.org/callback");
+                assert_eq!(grant["code"], "synthetic+code");
+                assert_eq!(
+                    B64.encode(Sha256::digest(&grant["code_verifier"])),
+                    challenge
+                );
+                Json(json!({"id_token":token}))
+            },
+        ),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let query = format!("code=synthetic%2Bcode&state={}", params["state"]);
+    let response = auth.callback(&with_cookie(flow), &query).await;
+    server.abort();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[LOCATION], format!("/v/{ID}"));
+    let mut cookies = response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .map(|h| h.to_str().unwrap());
+    let session = cookies.next().unwrap();
+    assert!(session.starts_with(SESSION) && session.ends_with("Secure; HttpOnly; SameSite=Lax"));
+    let cleared = cookies.next().unwrap();
+    assert!(cleared.starts_with(FLOW) && cleared.contains("Max-Age=0"));
+    let reader = with_cookie(session.split(';').next().unwrap());
+    assert!(auth.authorize(&reader, ID).await.is_ok());
+}
+
+#[tokio::test]
+async fn signed_session_requires_the_right_pool_client_group_and_nonce() {
+    let (provider, mut header, signer) = signing_fixture();
+    let provider = Arc::new(provider);
     let now = get_current_timestamp();
     let claims = json!({
         "iss":ISSUER, "aud":"exampleclient", "sub":"example-user", "exp":now+300,

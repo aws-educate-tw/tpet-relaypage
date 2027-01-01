@@ -14,6 +14,10 @@ mock_provider "aws" {
       execution_arn = "arn:aws:execute-api:us-west-2::example"
     }
   }
+
+  mock_resource "aws_apigatewayv2_integration" {
+    defaults = { id = "gateway" }
+  }
 }
 
 variables {
@@ -62,10 +66,23 @@ run "private_defaults" {
       !contains(keys(aws_lambda_function.cleanup.environment[0].variables), "RELAYPAGE_PUBLISHERS") &&
       aws_lambda_function.cleanup.environment[0].variables.RELAYPAGE_CLEANUP == "true" &&
       aws_cloudwatch_event_rule.cleanup.schedule_expression == "rate(1 hour)" &&
-      aws_apigatewayv2_integration.gateway.payload_format_version == "2.0" &&
-      aws_apigatewayv2_stage.default.default_route_settings[0].throttling_rate_limit == 10
+      aws_apigatewayv2_integration.gateway.payload_format_version == "2.0"
     )
-    error_message = "Check public access, routing, throttling and the separate cleanup runtime."
+    error_message = "Check public access, routing and the separate cleanup runtime."
+  }
+
+  assert {
+    condition = (
+      aws_apigatewayv2_route.gateway.route_key == "$default" &&
+      aws_apigatewayv2_route.media.route_key == "GET /media/{id}" &&
+      aws_apigatewayv2_route.media.target == aws_apigatewayv2_route.gateway.target &&
+      one(aws_apigatewayv2_stage.default.default_route_settings).throttling_rate_limit == 10 &&
+      one(aws_apigatewayv2_stage.default.default_route_settings).throttling_burst_limit == 20 &&
+      one(aws_apigatewayv2_stage.default.route_settings).route_key == aws_apigatewayv2_route.media.route_key &&
+      one(aws_apigatewayv2_stage.default.route_settings).throttling_rate_limit == 4 &&
+      one(aws_apigatewayv2_stage.default.route_settings).throttling_burst_limit == 40
+    )
+    error_message = "Media GETs need their own throttle and the same authorization gateway."
   }
 
   assert {
@@ -98,6 +115,30 @@ run "explicit_opt_ins" {
     )
     error_message = "Public access, pool-wide access and archive expiration require explicit input."
   }
+}
+
+run "tune_media_only" {
+  command = plan
+  variables {
+    media_throttle = { rate = 2, burst = 5 }
+  }
+  assert {
+    condition = (
+      one(aws_apigatewayv2_stage.default.route_settings).throttling_rate_limit == 2 &&
+      one(aws_apigatewayv2_stage.default.route_settings).throttling_burst_limit == 5 &&
+      one(aws_apigatewayv2_stage.default.default_route_settings).throttling_rate_limit == 10 &&
+      one(aws_apigatewayv2_stage.default.default_route_settings).throttling_burst_limit == 20
+    )
+    error_message = "Tuning video delivery must preserve the throttle for other routes."
+  }
+}
+
+run "reject_fractional_burst" {
+  command = plan
+  variables {
+    media_throttle = { rate = 4, burst = 1.5 }
+  }
+  expect_failures = [var.media_throttle]
 }
 
 run "reject_raw_publisher" {

@@ -72,6 +72,41 @@ Archives use S3 Standard and remain until manually deleted by default. Set `arch
 - **Emergency public pause.** Set `public_enabled = false`, review and apply the configuration, then verify denial on an existing public link and a new public publish. This switch affects every public link. Re-enabling it can expose previously published, unexpired links again. Resolve unwanted publications before restoring access.
 - **Code rollback.** Rebuild a known-good revision, plan with that zip and the current access and retention settings, then review before applying. Verify both functions. A code rollback cannot recover deleted data.
 
+### Take down one link
+
+Use an authorized storage operator role. The two runtime roles cannot perform
+this procedure. The bucket is unversioned. Removing the live object is
+irreversible unless a separate copy exists.
+
+1. Confirm the account, Region, environment and bucket against the approved
+   deployment. Extract only the 43-character ID after `/v/` in the reported URL.
+   Keep it in a private shell. Verify the exact live key and owner with the
+   publisher. Never run a recursive prefix deletion.
+2. If the publisher credential is suspect, revoke it first. For an urgent
+   public incident, pause public access while investigating. A recently
+   issued staging grant can outlive the original upload. Confirm any
+   outstanding upload and publication requests have finished.
+3. If policy requires preservation, copy the exact object to the restricted
+   archive prefix and verify the copy before removal. Skip preservation if
+   deletion is required. An early manual removal bypasses scheduled archival.
+4. With the approved bucket and ID in `BUCKET` and `ID`, an operator can
+   remove the two exact keys below. Keep command output private.
+
+```bash
+[[ "$ID" =~ ^[0-9]{10}[ad][a-f0-9]{32}$ ]] || exit 1
+aws s3api head-object --bucket "$BUCKET" --key "live/$ID" --query ContentLength
+# After confirming the object and any required preservation
+aws s3api delete-object --bucket "$BUCKET" --key "stage/$ID"
+aws s3api delete-object --bucket "$BUCKET" --key "live/$ID"
+```
+
+Check that both keys are absent and that a previously authorized reader
+gets 404 or 410 on the viewer and media paths. Repeat after the maximum
+five-minute upload window and any in-flight transfers. Check separately
+for existing archive copies if the request requires complete erasure.
+Existing downloads cannot be recalled. To restore an approved archive,
+review the content and publish it under a new link.
+
 ## Cost controls
 
 There is no provisioned concurrency, dedicated server, NAT gateway or required custom domain. With no viewers or uploads, a 30-day month still has about 720 scheduled cleanup invocations and S3 list requests, plus retained storage and logs. Track the following billing units for the target Region.
@@ -83,7 +118,9 @@ There is no provisioned concurrency, dedicated server, NAT gateway or required c
 | [Cognito](https://aws.amazon.com/cognito/pricing/) | Monthly active readers, federation and any configured messaging features. |
 | [EventBridge](https://aws.amazon.com/eventbridge/pricing/) and [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) | Schedule activity, retries and log ingestion. Function logs have seven-day retention. API access logs are disabled. |
 
-For example, 10,000 complete plays of a 50 MiB video transfer about **488 GiB** before replays and protocol overhead. Multiply by applicable regional transfer rates and add request, storage and compute charges. The shared stage targets 10 requests per second with burst 20. [Throttles are best effort](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-throttling.html). There is no per-publisher quota or hard spending cap. Configure budget alerts and monitor transfer and error rates before enabling public sharing.
+For example, 10,000 complete plays of a 50 MiB video transfer about **488 GiB** before replays and protocol overhead. Multiply by applicable regional transfer rates and add request, storage and compute charges. Each video response carries up to 3 MiB, so a complete 100 MiB play needs at least 34 media GETs.
+
+All public and private videos share the `GET /media/{id}` throttle of 4 requests per second with burst 40. This allows a single full-size video to buffer rapidly under light load. Other requests, including page views, sign-in and media HEAD requests, use the default target of 10 per second with burst 20. Adjust `media_throttle = { rate = 4, burst = 40 }` in private Terraform inputs after checking transfer costs, HTTP 429 responses and playback under expected concurrency. Both routes still share Lambda capacity and the account's regional API Gateway quotas. [Throttles are best effort](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-throttling.html). There is no per-publisher quota or hard spending cap. Configure budget alerts before enabling public sharing.
 
 ## Live acceptance in a separately authorized environment
 

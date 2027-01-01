@@ -8,6 +8,38 @@ use axum::{
 use chrono::{DateTime, Utc};
 use std::{borrow::Cow, collections::HashSet};
 
+// Browser failures should be readable without showing any publication metadata.
+// Preserve status and cookie-clearing headers from the authorization step.
+pub async fn explain_status(mut response: Response) -> Response {
+    let (title, detail) = match response.status() {
+        Status::FORBIDDEN => (
+            "Access denied",
+            "Open the original link with an authorized account.",
+        ),
+        Status::NOT_FOUND => (
+            "Link unavailable",
+            "Check the address or ask the publisher for a new link.",
+        ),
+        Status::GONE => ("This link has expired", "Ask the publisher for a new link."),
+        Status::SERVICE_UNAVAILABLE => ("Temporarily unavailable", "Please try again later."),
+        _ => return response,
+    };
+    let html = include_str!("viewer.html")
+        .replace("VISIBILITY", response.status().as_str())
+        .replace("DEADLINE", "")
+        .replace(
+            "CONTENT",
+            &format!("<section><h1>{title}</h1><p>{detail}</p></section>"),
+        );
+    response.headers_mut().remove(header::CONTENT_LENGTH);
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        "text/html; charset=utf-8".parse().unwrap(),
+    );
+    *response.body_mut() = Body::from(html);
+    response
+}
+
 fn isolate(raw: &str) -> String {
     // Drop navigations, executable markup and remote subresources. Rendering
     // still takes place in an opaque origin with no sandbox permissions.

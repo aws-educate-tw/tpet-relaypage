@@ -195,8 +195,14 @@ fn router(app: App, local: bool) -> Router {
             post(begin).layer(DefaultBodyLimit::max(4096)),
         )
         .route("/v1/uploads/{id}/publish", post(publish))
-        .route("/callback", get(callback))
-        .route("/v/{id}", get(viewer::page))
+        .route(
+            "/callback",
+            get(callback).layer(map_response(viewer::explain_status)),
+        )
+        .route(
+            "/v/{id}",
+            get(viewer::page).layer(map_response(viewer::explain_status)),
+        )
         .route("/media/{id}", get(viewer::media));
     if local {
         routes = routes.route(

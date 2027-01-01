@@ -86,6 +86,18 @@ variable "public_enabled" {
   nullable    = false
 }
 
+variable "media_throttle" {
+  description = "Target GET requests per second and burst shared by all video readers."
+  type        = object({ rate = number, burst = number })
+  default     = { rate = 4, burst = 40 }
+  nullable    = false
+
+  validation {
+    condition     = try(var.media_throttle.rate > 0 && var.media_throttle.burst >= 1 && var.media_throttle.burst == floor(var.media_throttle.burst), false)
+    error_message = "Choose a positive rate and a positive integer burst."
+  }
+}
+
 variable "archive_retention_days" {
   description = "Expire archive copies after this many days. Null keeps them until manually deleted."
   type        = number

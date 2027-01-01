@@ -40,7 +40,7 @@ def fetch(url, status, **headers):
         return response.read()
 
 
-def verify_browser(origin, page_url, video_url):
+def verify_browser(origin, page_url, video_url, private_url, reader):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
@@ -50,7 +50,9 @@ def verify_browser(origin, page_url, video_url):
         ranges = []
 
         def observe(request):
-            if not request.url.startswith(origin + "/"):
+            if not request.url.startswith(origin + "/") or request.url.endswith(
+                "/unused-background.png"
+            ):
                 external.append(request.resource_type)
             if "/media/" in request.url:
                 ranges.append(request.headers.get("range", ""))
@@ -59,7 +61,12 @@ def verify_browser(origin, page_url, video_url):
         page.goto(page_url)
         frame = page.frame_locator("iframe")
         frame.locator("main h1").wait_for(timeout=5000)
-        assert frame.locator("script,form,a[href]").count() == 0
+        assert (
+            frame.locator(
+                "script,form,a[href],[onclick],meta[http-equiv=refresh]"
+            ).count()
+            == 0
+        )
         assert page.locator("iframe").get_attribute("sandbox") == ""
         assert page.frames[1].evaluate("self.origin") == "null"
         assert (
@@ -71,7 +78,6 @@ def verify_browser(origin, page_url, video_url):
         page.screenshot(path="target/example.png")
         page.set_viewport_size({"width": 390, "height": 844})
         assert page.frames[1].evaluate("document.body.scrollWidth <= innerWidth")
-        page.goto(video_url)
         video = page.locator("video")
 
         def wait_for_video(condition):
@@ -81,13 +87,30 @@ def verify_browser(origin, page_url, video_url):
                     raise RuntimeError("Video playback check timed out")
                 page.wait_for_timeout(100)
 
-        wait_for_video("v => v.readyState >= 1")
-        video.evaluate("v => { v.muted = true; v.currentTime = 7; v.play(); }")
-        wait_for_video("v => v.currentTime > 7.1")
-        assert len(ranges) >= 2 and not external
+        def seek(url):
+            ranges.clear()
+            assert page.goto(url).status == 200
+            wait_for_video("v => v.readyState >= 1")
+            video.evaluate("v => { v.muted = true; v.currentTime = 7; v.play(); }")
+            wait_for_video("v => v.currentTime > 7.1")
+            assert len(ranges) >= 2 and not external
+
+        seek(video_url)
+        assert page.goto(private_url).status == 403
+        page.context.add_cookies(
+            [
+                {
+                    "url": origin,
+                    "name": "relaypage-dev",
+                    "value": reader,
+                    "httpOnly": True,
+                }
+            ]
+        )
+        seek(private_url)
         browser.close()
         print(
-            "Browser passed desktop, mobile, opaque frame, local resources and MP4 seek"
+            "Browser passed desktop, mobile, opaque frame, local resources and public/private MP4 seeking"
         )
 
 
@@ -115,10 +138,16 @@ def check(mcp, root, origin, reader, browser):
 
     cookie = "relaypage-dev=" + reader
     private = publish(3, "publish_html", html="<h1>Private fixture</h1>")
-    assert not fetch(private, 403)
+    assert b"Private fixture" not in fetch(private, 403)
     assert b"Private fixture" in fetch(private, 200, Cookie=cookie)
     html = Path("examples/explainer.html").read_text()
-    html += '<form></form><script type="application/json">{}</script><a href="https://example.org/"></a>'
+    # Ordinary page features outside the supported static fragment profile.
+    html += """
+        <meta http-equiv="refresh" content="600">
+        <form></form><script type="application/json">{}</script>
+        <a href="https://example.org/" onclick=""></a>
+        <style>footer { background-image: url(/unused-background.png) }</style>
+    """
     page_url = publish(4, "publish_html", html=html, visibility="public")
     assert b"Search skips" in fetch(page_url, 200)
     path = root / "clip.mp4"
@@ -154,7 +183,8 @@ def check(mcp, root, origin, reader, browser):
     assert fetch(media, 206, Range="bytes=4-7") == b"ftyp"
     fetch(media, 416, Range="bytes=999999999-")
     if browser:
-        verify_browser(origin, page_url, video)
+        private_video = publish(7, "publish_video", path=path.name)
+        verify_browser(origin, page_url, video, private_video, reader)
     # Allow debug builds to hash and upload the full clip before the deadline.
     deadline = int(time.time()) + (15 if browser else 4)
     expiry = datetime.datetime.fromtimestamp(
@@ -167,7 +197,7 @@ def check(mcp, root, origin, reader, browser):
     fetch(media, 403, Range="bytes=4-7")
     fetch(media, 206, Cookie=cookie, Range="bytes=4-7")
     time.sleep(max(0, deadline - time.time() + 0.05))
-    fetch(short, 410, Cookie=cookie)
+    assert b"This link has expired" in fetch(short, 410, Cookie=cookie)
     fetch(media, 410, Cookie=cookie, Range="bytes=4-7")
     print("MCP passed discovery, private and public HTML, MP4 ranges and expiry")
 

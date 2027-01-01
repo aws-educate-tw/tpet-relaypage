@@ -138,7 +138,9 @@ async fn private_by_default_and_only_sandboxed_content_reaches_the_reader() {
     let path = format!("/v/{id}");
     let (status, _, body) = read(&app, &path, false, None).await;
     assert_eq!(status, Status::FORBIDDEN);
-    assert!(body.is_empty());
+    let denied = std::str::from_utf8(&body).unwrap();
+    assert!(denied.contains("Access denied"));
+    assert!(!denied.contains("Example report") && !denied.contains("Hidden label"));
     let (status, h, body) = read(&app, &path, true, None).await;
     assert_eq!(status, Status::OK);
     assert_eq!(h["referrer-policy"], "no-referrer");
