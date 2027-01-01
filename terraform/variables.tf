@@ -14,13 +14,6 @@ variable "environment" {
   }
 }
 
-variable "lambda_zip" {
-  description = "Path from this directory to the arm64 Linux zip with an executable bootstrap."
-  type        = string
-  default     = "../bootstrap.zip"
-  nullable    = false
-}
-
 variable "issuer" {
   description = "Exact ID token issuer of an existing Cognito user pool."
   type        = string

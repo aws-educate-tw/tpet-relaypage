@@ -6,9 +6,11 @@ resource "aws_apigatewayv2_api" "viewer" {
 resource "aws_apigatewayv2_integration" "gateway" {
   api_id                 = aws_apigatewayv2_api.viewer.id
   integration_type       = "AWS_PROXY"
-  integration_uri        = aws_lambda_function.gateway.invoke_arn
+  integration_uri        = module.function["gateway"].lambda_function_invoke_arn
   payload_format_version = "2.0"
   timeout_milliseconds   = 29000
+
+  depends_on = [aws_lambda_permission.gateway_image]
 }
 
 resource "aws_apigatewayv2_route" "gateway" {
@@ -39,5 +41,5 @@ resource "aws_apigatewayv2_stage" "default" {
     throttling_burst_limit = var.media_throttle.burst
   }
 
-  depends_on = [aws_apigatewayv2_route.gateway, aws_lambda_permission.gateway]
+  depends_on = [aws_apigatewayv2_route.gateway, aws_lambda_permission.gateway_image]
 }

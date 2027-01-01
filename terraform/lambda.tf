@@ -1,16 +1,6 @@
-resource "aws_lambda_function" "gateway" {
-  function_name    = "${local.name}-gateway"
-  role             = aws_iam_role.function["gateway"].arn
-  filename         = var.lambda_zip
-  source_code_hash = filebase64sha256(var.lambda_zip)
-  runtime          = "provided.al2023"
-  handler          = "bootstrap"
-  architectures    = ["arm64"]
-  memory_size      = 512
-  timeout          = 25
-
-  environment {
-    variables = merge({
+locals {
+  environments = {
+    gateway = merge({
       RELAYPAGE_BUCKET         = aws_s3_bucket.content.id
       RELAYPAGE_URL            = aws_apigatewayv2_api.viewer.api_endpoint
       RELAYPAGE_ISSUER         = var.issuer
@@ -19,44 +9,55 @@ resource "aws_lambda_function" "gateway" {
       RELAYPAGE_PUBLISHERS     = jsonencode(var.publishers)
       RELAYPAGE_PUBLIC_ENABLED = tostring(var.public_enabled)
     }, var.group == "" ? {} : { RELAYPAGE_GROUP = var.group })
-  }
-
-  depends_on = [aws_iam_role_policy.logs, aws_iam_role_policy.gateway, aws_s3_bucket_policy.tls]
-}
-
-resource "aws_lambda_function" "cleanup" {
-  function_name    = "${local.name}-cleanup"
-  role             = aws_iam_role.function["cleanup"].arn
-  filename         = var.lambda_zip
-  source_code_hash = filebase64sha256(var.lambda_zip)
-  runtime          = "provided.al2023"
-  handler          = "bootstrap"
-  architectures    = ["arm64"]
-  memory_size      = 512
-  timeout          = 300
-
-  environment {
-    variables = {
+    cleanup = {
       RELAYPAGE_BUCKET  = aws_s3_bucket.content.id
       RELAYPAGE_CLEANUP = "true"
     }
   }
-
-  depends_on = [aws_iam_role_policy.logs, aws_iam_role_policy.cleanup]
 }
 
-resource "aws_lambda_permission" "gateway" {
+module "function" {
+  source   = "terraform-aws-modules/lambda/aws"
+  version  = "8.13.4"
+  for_each = { gateway = 25, cleanup = 300 }
+
+  function_name           = "${local.name}-${each.key}-image"
+  timeout                 = each.value
+  memory_size             = 512
+  environment_variables   = local.environments[each.key]
+  architectures           = [local.architecture]
+  package_type            = "Image"
+  create_package          = false
+  ignore_source_code_hash = true
+  image_uri               = local.image_uri
+
+  create_role                       = false
+  lambda_role                       = aws_iam_role.function[each.key].arn
+  use_existing_cloudwatch_log_group = true
+  logging_log_group                 = aws_cloudwatch_log_group.function[each.key].name
+
+  depends_on = [
+    aws_iam_role_policy.logs, aws_iam_role_policy.gateway, aws_iam_role_policy.cleanup,
+    aws_s3_bucket_policy.tls, aws_ecr_repository_policy.runtime
+  ]
+}
+
+resource "aws_lambda_permission" "gateway_image" {
   statement_id  = "InvokeFromHttpApi"
   action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.gateway.function_name
+  function_name = module.function["gateway"].lambda_function_name
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.viewer.execution_arn}/*"
+
+  lifecycle { create_before_destroy = true }
 }
 
-resource "aws_lambda_permission" "cleanup" {
+resource "aws_lambda_permission" "cleanup_image" {
   statement_id  = "InvokeFromSchedule"
   action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.cleanup.function_name
+  function_name = module.function["cleanup"].lambda_function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.cleanup.arn
+
+  lifecycle { create_before_destroy = true }
 }
