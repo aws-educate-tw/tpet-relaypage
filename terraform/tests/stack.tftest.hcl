@@ -1,0 +1,125 @@
+mock_provider "aws" {
+  override_during = plan
+
+  mock_resource "aws_s3_bucket" {
+    defaults = {
+      id  = "relaypage-example"
+      arn = "arn:aws:s3:::relaypage-example"
+    }
+  }
+
+  mock_resource "aws_apigatewayv2_api" {
+    defaults = {
+      api_endpoint  = "https://viewer.example.org"
+      execution_arn = "arn:aws:execute-api:us-west-2::example"
+    }
+  }
+}
+
+variables {
+  aws_region     = "us-west-2"
+  environment    = "test"
+  issuer         = "https://cognito-idp.us-west-2.amazonaws.com/us-west-2_Example"
+  cognito_domain = "https://login.example.org"
+  client_id      = "exampleclient"
+  group          = "readers"
+  publishers     = { (sha256("test-only")) = false }
+  # Hash this local file as a placeholder for the deployment bundle.
+  lambda_zip = "tests/stack.tftest.hcl"
+}
+
+run "private_defaults" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_s3_bucket_public_access_block.content.block_public_acls &&
+      aws_s3_bucket_public_access_block.content.ignore_public_acls &&
+      aws_s3_bucket_public_access_block.content.block_public_policy &&
+      aws_s3_bucket_public_access_block.content.restrict_public_buckets &&
+      !aws_s3_bucket.content.force_destroy &&
+      one(aws_s3_bucket_ownership_controls.content.rule).object_ownership == "BucketOwnerEnforced" &&
+      one(one(aws_s3_bucket_server_side_encryption_configuration.content.rule).apply_server_side_encryption_by_default).sse_algorithm == "AES256" &&
+      jsondecode(aws_s3_bucket_policy.tls.policy).Statement[0].Condition.Bool["aws:SecureTransport"] == "false"
+    )
+    error_message = "Storage must be private, encrypted, TLS-only and protected from forced emptying."
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_lifecycle_configuration.content.rule) == 1 &&
+      one(one(aws_s3_bucket_lifecycle_configuration.content.rule).filter).prefix == "stage/" &&
+      one(one(aws_s3_bucket_lifecycle_configuration.content.rule).expiration).days == 1
+    )
+    error_message = "Only staging data should expire automatically by default."
+  }
+
+  assert {
+    condition = (
+      output.callback_url == "https://viewer.example.org/callback" &&
+      aws_lambda_function.gateway.environment[0].variables.RELAYPAGE_PUBLIC_ENABLED == "false" &&
+      aws_lambda_function.gateway.environment[0].variables.RELAYPAGE_GROUP == "readers" &&
+      !contains(keys(aws_lambda_function.cleanup.environment[0].variables), "RELAYPAGE_PUBLISHERS") &&
+      aws_lambda_function.cleanup.environment[0].variables.RELAYPAGE_CLEANUP == "true" &&
+      aws_cloudwatch_event_rule.cleanup.schedule_expression == "rate(1 hour)" &&
+      aws_apigatewayv2_integration.gateway.payload_format_version == "2.0" &&
+      aws_apigatewayv2_stage.default.default_route_settings[0].throttling_rate_limit == 10
+    )
+    error_message = "Check public access, routing, throttling and the separate cleanup runtime."
+  }
+
+  assert {
+    condition = (
+      !strcontains(aws_iam_role_policy.gateway.policy, "/archive/") &&
+      jsondecode(aws_iam_role_policy.gateway.policy).Statement[2].Resource == "arn:aws:s3:::relaypage-example/stage/*" &&
+      jsondecode(aws_iam_role_policy.cleanup.policy).Statement[0].Condition.StringEquals["s3:prefix"] == "live/" &&
+      jsondecode(aws_iam_role_policy.cleanup.policy).Statement[2].Resource == "arn:aws:s3:::relaypage-example/archive/*"
+    )
+    error_message = "The viewer cannot read archives or delete live objects. Cleanup may write only to archive/."
+  }
+}
+
+run "explicit_opt_ins" {
+  command = plan
+
+  variables {
+    public_enabled         = true
+    archive_retention_days = 30
+    group                  = ""
+  }
+
+  assert {
+    condition = (
+      aws_lambda_function.gateway.environment[0].variables.RELAYPAGE_PUBLIC_ENABLED == "true" &&
+      !contains(keys(aws_lambda_function.gateway.environment[0].variables), "RELAYPAGE_GROUP") &&
+      anytrue([for rule in aws_s3_bucket_lifecycle_configuration.content.rule :
+        one(rule.filter).prefix == "archive/" && one(rule.expiration).days == 30
+      ])
+    )
+    error_message = "Public access, pool-wide access and archive expiration require explicit input."
+  }
+}
+
+run "reject_raw_publisher" {
+  command = plan
+  variables {
+    publishers = { invalid = true }
+  }
+  expect_failures = [var.publishers]
+}
+
+run "reject_insecure_login" {
+  command = plan
+  variables {
+    cognito_domain = "http://login.example.org"
+  }
+  expect_failures = [var.cognito_domain]
+}
+
+run "reject_invalid_retention" {
+  command = plan
+  variables {
+    archive_retention_days = 0
+  }
+  expect_failures = [var.archive_retention_days]
+}
