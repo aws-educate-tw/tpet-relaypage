@@ -164,3 +164,10 @@ run "reject_invalid_retention" {
   }
   expect_failures = [var.archive_retention_days]
 }
+
+mock_provider "docker" {
+  override_during = plan
+  mock_resource "docker_registry_image" {
+    defaults = { sha256_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  }
+}

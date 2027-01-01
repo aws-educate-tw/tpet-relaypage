@@ -4,7 +4,7 @@ The stack uses one HTTP API, two on-demand arm64 Lambda functions, one private S
 
 ## Check the stack without AWS credentials
 
-Use Terraform 1.16.0. The checked-in lock file pins the AWS provider. Initialization downloads the provider from the registry. Tests use a mock provider, plan-only runs and a local placeholder for the Lambda zip.
+Use Terraform 1.17.3. The checked-in lock file pins the providers. Initialization downloads the provider from the registry. Tests use a mock provider, plan-only runs and a local placeholder for the Lambda zip.
 
 ```sh
 terraform -chdir=terraform fmt -check -recursive

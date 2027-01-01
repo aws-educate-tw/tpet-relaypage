@@ -1,0 +1,7 @@
+**
+!Dockerfile
+!.dockerignore
+!Cargo.toml
+!Cargo.lock
+!src/**/*.rs
+!src/**/*.html
