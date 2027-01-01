@@ -1,0 +1,61 @@
+[package]
+name = "tpet-relaypage"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Publish access-controlled HTML and MP4 links from an MCP client"
+repository = "https://github.com/aws-educate-tw/tpet-relaypage"
+publish = false
+
+[[bin]]
+name = "relaypage"
+path = "src/main.rs"
+required-features = ["gateway"]
+
+[[bin]]
+name = "relaypage-mcp"
+path = "src/bin/relaypage-mcp.rs"
+required-features = ["mcp"]
+
+[features]
+default = ["gateway", "mcp"]
+gateway = ["dep:ammonia", "dep:axum", "dep:jsonwebtoken", "dep:rand", "dep:subtle", "dep:async-trait"]
+mcp = ["dep:rmcp", "dep:rustix", "dep:schemars", "dep:tokio-util"]
+cloud = ["gateway", "dep:aws-config", "dep:aws-sdk-s3", "dep:lambda_http", "dep:lambda_runtime"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+url = "2"
+
+ammonia = { version = "4.1", optional = true }
+async-trait = { version = "0.1", optional = true }
+axum = { version = "0.8", optional = true }
+jsonwebtoken = { version = "9.3", optional = true }
+rand = { version = "0.8", optional = true }
+subtle = { version = "2", optional = true }
+
+rmcp = { version = "1.8", features = ["server", "macros", "transport-io"], optional = true }
+rustix = { version = "1", features = ["fs"], optional = true }
+schemars = { version = "1", optional = true }
+tokio-util = { version = "0.7", features = ["io"], optional = true }
+
+aws-config = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
+aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "rustls", "default-https-client"], optional = true }
+lambda_http = { version = "1", default-features = false, features = ["apigw_http"], optional = true }
+lambda_runtime = { version = "1", optional = true }
+
+[dev-dependencies]
+http-body-util = "0.1"
+rsa = "0.9"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+strip = true
