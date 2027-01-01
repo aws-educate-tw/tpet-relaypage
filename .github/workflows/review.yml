@@ -1,0 +1,126 @@
+name: Independent Opus review
+on:
+  workflow_run:
+    workflows: [Validate]
+    types: [completed]
+
+permissions: {}
+concurrency:
+  group: opus-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      vars.RELAYPAGE_OPUS == 'enabled' &&
+      github.repository == 'aws-educate-tw/tpet-relaypage' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
+      github.event.workflow_run.pull_requests[0].base.sha == github.sha &&
+      github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha &&
+      !github.event.workflow_run.pull_requests[1]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      id-token: write
+    outputs:
+      verdict: ${{ steps.review.outputs.verdict }}
+    steps:
+      # Only the trusted reviewer runs. Never check out PR code or load its artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: aws-educate-tw/.github
+          ref: d9b0af842e82a153622f49cadd98fccfe6db5ab1
+          sparse-checkout: delivery
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-region: ${{ vars.OPUS_REGION }}
+          role-to-assume: ${{ secrets.OPUS_REVIEW_ROLE }}
+          mask-aws-account-id: true
+          retry-max-attempts: 2
+      - id: review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run --no-project --python 3.15.3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+          from delivery.review import check, review
+
+          run = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["workflow_run"]
+          head, base = run["head_sha"], os.environ["GITHUB_SHA"]
+          number = run["pull_requests"][0]["number"]
+          path = f"pulls/{number}"
+          def get(route):
+              return json.loads(subprocess.check_output(["gh", "api", "repos/" + os.environ["GITHUB_REPOSITORY"] + "/" + route]))
+
+          pr = get(path)
+          if (pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "main"
+                  or pr["head"]["sha"] != head or pr["base"]["sha"] != base):
+              raise SystemExit("Stale or draft pull request")
+          latest = get(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=1")["workflow_runs"][0]
+          if any(latest[key] != run[key] for key in ("id", "run_attempt", "conclusion")):
+              raise SystemExit("Superseded CI result")
+          marker = f"<!-- opus-review:{head}:{base} -->"
+          reviews = get(path + "/reviews?per_page=100")
+          if len(reviews) == 100 or any(r["user"]["login"] == "github-actions[bot]" and r["body"].startswith(marker) for r in reviews):
+              raise SystemExit("Review already exists or review history is too long")
+          files = get(path + "/files?per_page=11")
+          hidden = re.compile(r"(?i)-----BEGIN .*?PRIVATE KEY|arn:aws|(?<!\d)\d{12}(?!\d)|\S+@\S+\.\S+|https?://\S+|[\w+/=-]{32,}|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:token|secret|password|api_key)\s*[:=]\s*\S+")
+          def covered(f):
+              patch = f.get("patch") or ""
+              return (f["status"] in {"added", "modified", "removed"} and not hidden.search(f["filename"])
+                      and patch.startswith("@@ ") and sum(line.startswith(("+", "-")) for line in patch.split("\n")) == f["changes"])
+
+          verdict = "incomplete"
+          if (0 < len(files) == pr["changed_files"] <= 10 and all(map(covered, files))
+                  and sum(f["changes"] for f in files) <= 400
+                  and sum(len(f["patch"].encode()) for f in files) <= 32000):
+              patches = [{"file": f["filename"], "patch": hidden.sub("[redacted]", f["patch"])} for f in files]
+              rows = check(review(patches), patches)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                  for index, row in enumerate(rows, 1):
+                      reason = row["reason"]
+                      if hidden.search(reason) or re.search(r"[^ -~]|[<>@!\[\]$`]|://", reason):
+                          reason = "Details withheld. Inspect the file manually."
+                      print(f"- File {index} **{row['status']}** {reason}", file=summary)
+              verdict = "clear" if all(r["status"] == "pass" for r in rows) else "hold"
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("verdict=" + verdict, file=out)
+          PY
+
+  report:
+    needs: review
+    if: needs.review.outputs.verdict != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment on the reviewed revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          VERDICT: ${{ needs.review.outputs.verdict }}
+        run: |
+          set -euo pipefail
+          path="repos/$GITHUB_REPOSITORY/pulls/$PR"
+          gh api "$path" | jq -e --arg head "$HEAD_SHA" --arg base "$GITHUB_SHA" '
+            .state == "open" and (.draft | not) and .base.ref == "main" and .base.sha == $base and .head.sha == $head'
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh api "$path/reviews" --silent -f event=COMMENT -f commit_id="$HEAD_SHA" \
+            -f body="<!-- opus-review:$HEAD_SHA:$GITHUB_SHA --> Claude Opus 5.5 · $VERDICT · $HEAD_SHA · [Review run]($url)"
+          test "$VERDICT" = clear

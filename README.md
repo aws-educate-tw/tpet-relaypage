@@ -13,11 +13,11 @@ dedicated public app client.
 
 ## Try it without AWS
 
-Use Rust 1.97, Python 3.11+ and a Linux or macOS host. Run these commands from the repository root.
+Install [rustup](https://rustup.rs) and [uv](https://docs.astral.sh/uv/) on Linux or macOS. The repository selects Rust 1.101.0 and Python 3.15.3. Run these commands from the repository root.
 
 ```sh
 cargo build --locked
-python3 scripts/smoke.py
+uv run scripts/smoke.py
 ```
 
 The smoke test starts both binaries on your machine, discovers the tools,
@@ -101,11 +101,11 @@ cargo fmt --all --check
 cargo clippy --locked --all-features --all-targets -- -D warnings
 cargo test --locked --all-features
 cargo build --locked
-python3 scripts/smoke.py
+uv run scripts/smoke.py
 ```
 
-For a real playback check, install Chrome, FFmpeg with libx264 and the Python
-Playwright package, then run `python3 scripts/smoke.py --browser`. It generates
+For a real playback check, install Chrome and FFmpeg with libx264.
+Run `uv run --with playwright==1.66.1 scripts/smoke.py --browser`. It generates
 a silent test clip locally and checks playback, seeking, iframe isolation,
 desktop and mobile layout. It saves a synthetic screenshot to `target/example.png`.
 The [infrastructure checks](docs/infrastructure.md#check-the-stack-without-aws-credentials)
