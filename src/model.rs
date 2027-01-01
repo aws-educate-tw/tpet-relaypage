@@ -157,9 +157,14 @@ impl Manifest {
                 let len = u32::from_be_bytes(bytes[0..4].try_into().unwrap()) as usize;
                 (16..=bytes.len()).contains(&len)
                     && len.is_multiple_of(4)
-                    && bytes[8..len].chunks_exact(4).enumerate().any(|(i, b)| {
-                        i != 1 && matches!(b, b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1")
-                    })
+                    && bytes[8..len]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .enumerate()
+                        .any(|(i, b)| {
+                            i != 1 && matches!(b, b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1")
+                        })
             }
         }
     }

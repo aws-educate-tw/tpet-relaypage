@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 target=aarch64-unknown-linux-musl
 cargo zigbuild --release --locked --no-default-features --features cloud --bin relaypage --target "$target"
-python3 - "$target" <<'PY'
+uv run - "$target" <<'PY'
 import pathlib, sys, zipfile
 
 executable = pathlib.Path("target", sys.argv[1], "release", "relaypage")
