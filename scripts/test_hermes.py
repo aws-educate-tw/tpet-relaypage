@@ -110,6 +110,21 @@ class Slack(Fixture):
         self.assertNotIn(self.url, receipt)
         self.assertNotIn("relaypage_open", receipt)
 
+    def test_exact_viewer_url_or_id_only(self):
+        for url in (self.url + "?x", self.url + "#", self.url.replace(".org", ".org.invalid"),
+                    self.url.replace("https://", "http://"), self.url + "/.."):
+            self.assertIn("error", self.request(action="get_artifact", id=url))
+        self.api.dispatch.assert_not_called()
+        self.assertIn("message", self.request(action="get_artifact", id=self.url))
+        raw = self.api.dispatch.call_args.args[1]["arguments"]["payload"]
+        self.assertEqual(json.loads(raw)["args"], {"id": self.id})
+        legacy = self.id.replace("9999999999m", "2000000000d")
+        self.assertIn("message", self.request(action="get_artifact", id=self.url.replace(self.id, legacy)))
+        self.assertIn("error", self.request(action="get_artifact", id=legacy.upper()))
+        self.assertIn("error", self.request(action="revoke_artifact", id=legacy, revision=1))
+        self.assertIn("error", self.request(action="update_expiration", id=legacy, expires_at=None, revision=1))
+        self.assertEqual(self.api.dispatch.call_count, 2)
+
     def test_large_page_only_shortens_the_preview(self):
         html = "示" * 174762 + "ok"
         self.assertIn("error", self.request(**dict(self.publish, html=html + "!")))

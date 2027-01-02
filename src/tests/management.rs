@@ -162,3 +162,91 @@ async fn lists_skip_foreign_issuers_and_keep_the_next_cursor() {
         assert_eq!(empty["cursor"], "next");
     }
 }
+
+#[tokio::test]
+async fn legacy_lookup_is_admin_only_read_only_and_never_attributes_a_person() {
+    let app = super::app();
+    let db = Db::default();
+    let store = app.store.as_ref();
+    let bytes = b"<main>Demo</main>";
+    let id = super::upload(&app, "editor", bytes, json!({"kind":"html"})).await;
+    let url = format!("{BASE}/v/{id}");
+    let call = |v| crate::tools::lookup(v, store, &db, BASE);
+    let admin = |value: &str| Verified {
+        admin: true,
+        ..verified("get_artifact", json!({"id":value}))
+    };
+    assert!(call(admin(&id)).await.is_err()); // Staging keys are not visible.
+    let _ = super::finish(&app, "editor", &id).await.unwrap();
+    assert!(
+        call(verified("get_artifact", json!({"id":id})))
+            .await
+            .is_err()
+    );
+    let item = call(admin(&id)).await.unwrap();
+    assert_eq!(item, call(admin(&url)).await.unwrap());
+    assert_eq!(item["owner"], "unknown");
+    assert_eq!(item["visibility"], "private");
+    assert_eq!(item["url"], url);
+    assert_eq!(item["read_only"], true);
+    assert!(item["expires_at"].is_null());
+    for key in ["source", "revision", "manifest", "sha256", "changes"] {
+        assert!(item.get(key).is_none());
+    }
+    for tool in ["revoke_artifact", "update_expiration"] {
+        let mut v = admin(&id);
+        v.tool = tool.into();
+        v.args = json!({"id":id,"revision":1});
+        if tool == "update_expiration" {
+            v.args["expires_at"] = Value::Null;
+        }
+        assert!(manage(&v, &db, BASE).await.is_err());
+    }
+    let expired = format!("0000000001d{}", random_hex());
+    store
+        .copy(
+            &format!("live/{id}"),
+            &format!("live/{expired}"),
+            &crate::digest(bytes),
+        )
+        .await
+        .unwrap();
+    let item = call(admin(&expired)).await.unwrap();
+    assert_eq!(item["expires_at"], "1970-01-01T00:00:01Z");
+    assert_eq!(item["status"], "expired");
+    assert_eq!(item["on_expire"], "delete");
+    assert!(item.get("url").is_none());
+}
+
+#[tokio::test]
+async fn exact_viewer_links_keep_managed_authorization_and_reject_other_paths() {
+    let app = super::app();
+    let (id, db) = fixture();
+    let url = format!("{BASE}/v/{id}");
+    let call = |v| crate::tools::lookup(v, app.store.as_ref(), &db, BASE);
+    let get = |value: &str| verified("get_artifact", json!({"id":value}));
+    assert_eq!(
+        call(get(&url)).await.unwrap(),
+        call(get(&id)).await.unwrap()
+    );
+    let mut other = get(&url);
+    other.owner = "another".into();
+    assert!(call(other).await.is_err());
+    for value in [
+        format!("{url}?query"),
+        format!("{url}#fragment"),
+        format!("{BASE}.elsewhere.example/v/{id}"),
+        format!("{BASE}/other/../v/{id}"),
+        format!("{BASE}/media/{id}"),
+        format!("{BASE}/v/%39{}", &id[1..]),
+        format!("{url}/"),
+        format!("/v/{id}"),
+    ] {
+        assert!(call(get(&value)).await.is_err());
+    }
+    assert!(
+        call(verified("get_artifact", json!({"id":id,"extra":true})))
+            .await
+            .is_err()
+    );
+}
