@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 import jwt
 from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations" / "hermes"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hermes"))
 from relaypage import identity
 
 
