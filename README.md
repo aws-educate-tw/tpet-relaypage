@@ -11,6 +11,12 @@ the [Model Context Protocol](https://modelcontextprotocol.io/) over stdio.
 The hosted gateway runs on AWS Lambda. You bring a Cognito user pool and a
 dedicated public app client.
 
+For **per-person attribution and link management**, connect the optional
+[AgentCore Gateway target](docs/agentcore.md) to an existing Slack host.
+Members sign in once, review a private preview and confirm publication.
+They can then ask who requested a link, change its deadline or revoke it.
+
+
 ## Try it without AWS
 
 Install [rustup](https://rustup.rs) and [uv](https://docs.astral.sh/uv/) on Linux or macOS. The repository selects Rust 1.101.0 and Python 3.15.3. Run these commands from the repository root.
@@ -104,6 +110,8 @@ cargo test --locked --all-features
 cargo build --locked
 uv run scripts/smoke.py
 uv run scripts/test_release.py
+cargo build --locked --features cloud --bin relaypage
+for suite in scripts/test_hermes*.py; do uv run "$suite"; done
 ```
 
 For a real playback check, install Chrome and FFmpeg with libx264.
