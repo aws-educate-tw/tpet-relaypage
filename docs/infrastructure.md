@@ -45,10 +45,11 @@ responses from request logging and traces.
 After staging, set `agentcore.enabled = true` in private tfvars and review a
 new plan. Expect the tools Lambda to return to unreserved concurrency.
 Only the configured Gateway role gains invocation of the dedicated function.
-The target registers eight tools accepting signed host envelopes. Cedar
+The target accepts signed envelopes. Conditional permits precede guards
+so strict service validation sees an allowed case for each action. Cedar
 guards and permits bind calls to the configured OAuth client and subject
-and restrict the global list to administrators. A deployment without
-administrators must deny all global listings. Lambda checks signatures,
+and restrict the global list to administrators. With no administrators the
+target omits the global listing tool and its policies. Lambda checks signatures,
 freshness, ownership and publication grants independently.
 
 Verify each target and policy is active and test an authorized call through

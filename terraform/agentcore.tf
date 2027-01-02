@@ -47,7 +47,7 @@ resource "aws_bedrockagentcore_gateway_target" "relaypage" {
         lambda_arn = module.tools[0].lambda_function_arn
         tool_schema {
           dynamic "inline_payload" {
-            for_each = local.relaypage_tools
+            for_each = { for key, details in local.relaypage_tools : key => details if key != "list_artifacts" || length(var.agentcore.admins) > 0 }
             content {
               name        = inline_payload.key
               description = "${inline_payload.value} Only the trusted host may supply the signed arguments."

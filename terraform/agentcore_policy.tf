@@ -16,7 +16,7 @@ locals {
   relaypage_scope = {
     for level, group in local.relaypage_access : level => {
       actions = join(", ", [for name in group.tools : "AgentCore::Action::\"Relaypage___${name}\""])
-      guard   = group.test == "" ? "" : <<-CEDAR
+      guard   = <<-CEDAR
         {
           principal.hasTag("client_id") &&
           principal.getTag("client_id") == ${jsonencode(var.agentcore.client_id)} &&
@@ -25,31 +25,13 @@ locals {
           ${group.test}
         }
       CEDAR
-    }
+    } if group.test != ""
   }
 }
 
-# Do not let a broader existing permit authorize a mismatched caller.
-# A deployment without administrators denies list_artifacts unconditionally.
-resource "aws_bedrockagentcore_policy" "relaypage_guard" {
-  for_each         = local.relaypage_scope
-  name             = "relaypage_${replace(var.environment, "-", "_")}_guard_${each.key}"
-  policy_engine_id = var.agentcore.policy_engine_id
-  validation_mode  = "FAIL_ON_ANY_FINDINGS"
-  definition {
-    cedar {
-      statement = <<-CEDAR
-        forbid(principal is AgentCore::OAuthUser, action in [${each.value.actions}],
-          resource == AgentCore::Gateway::${jsonencode(var.agentcore.gateway_arn)})
-        ${each.value.guard == "" ? "" : "unless ${each.value.guard}"};
-      CEDAR
-    }
-  }
-  depends_on = [aws_bedrockagentcore_gateway_target.relaypage]
-}
-
+# Strict service validation needs a satisfiable permit before its guard.
 resource "aws_bedrockagentcore_policy" "relaypage_permit" {
-  for_each         = { for level, scope in local.relaypage_scope : level => scope if scope.guard != "" }
+  for_each         = local.relaypage_scope
   name             = "relaypage_${replace(var.environment, "-", "_")}_permit_${each.key}"
   policy_engine_id = var.agentcore.policy_engine_id
   validation_mode  = "FAIL_ON_ANY_FINDINGS"
@@ -62,5 +44,23 @@ resource "aws_bedrockagentcore_policy" "relaypage_permit" {
       CEDAR
     }
   }
-  depends_on = [aws_bedrockagentcore_policy.relaypage_guard]
+  depends_on = [aws_bedrockagentcore_gateway_target.relaypage]
+}
+
+# Do not let a broader existing permit authorize a mismatched caller.
+resource "aws_bedrockagentcore_policy" "relaypage_guard" {
+  for_each         = local.relaypage_scope
+  name             = "relaypage_${replace(var.environment, "-", "_")}_guard_${each.key}"
+  policy_engine_id = var.agentcore.policy_engine_id
+  validation_mode  = "FAIL_ON_ANY_FINDINGS"
+  definition {
+    cedar {
+      statement = <<-CEDAR
+        forbid(principal is AgentCore::OAuthUser, action in [${each.value.actions}],
+          resource == AgentCore::Gateway::${jsonencode(var.agentcore.gateway_arn)})
+        unless ${each.value.guard};
+      CEDAR
+    }
+  }
+  depends_on = [aws_bedrockagentcore_policy.relaypage_permit]
 }

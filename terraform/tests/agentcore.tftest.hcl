@@ -110,7 +110,8 @@ run "no_admin" {
   assert {
     condition = (
       !contains(keys(aws_bedrockagentcore_policy.relaypage_permit), "admin") &&
-      !strcontains(aws_bedrockagentcore_policy.relaypage_guard["admin"].definition[0].cedar[0].statement, "unless")
+      !contains(keys(aws_bedrockagentcore_policy.relaypage_guard), "admin") &&
+      !contains([for tool in aws_bedrockagentcore_gateway_target.relaypage[0].target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : tool.name], "list_artifacts")
     )
     error_message = "Without administrators the admin list must always be denied."
   }
