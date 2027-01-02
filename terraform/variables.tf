@@ -101,3 +101,42 @@ variable "archive_retention_days" {
     error_message = "Choose a positive integer or null."
   }
 }
+
+variable "agentcore" {
+  description = "A non-null object provisions the catalog and tools runtime. Keep enabled false to block invocations during staging and preserve managed links during suspension."
+  default     = null
+  type = object({
+    enabled          = optional(bool, false)
+    gateway_id       = string
+    gateway_arn      = string
+    role_name        = string
+    policy_engine_id = string
+    client_id        = string
+    workspace        = string
+    agent            = string
+    public_key       = string
+    member_group     = string
+    admins           = set(string)
+    public_enabled   = optional(bool, false)
+  })
+
+  validation {
+    condition = var.agentcore == null ? true : try(
+      can(regex("^[a-z0-9-]+-[a-z0-9]{10}$", var.agentcore.gateway_id)) &&
+      can(regex("^arn:aws:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:gateway/[a-z0-9-]+$", var.agentcore.gateway_arn)) &&
+      endswith(var.agentcore.gateway_arn, "/${var.agentcore.gateway_id}") &&
+      can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", var.agentcore.role_name)) &&
+      can(regex("^[A-Za-z][A-Za-z0-9_]{0,47}-[a-z0-9_]{10}$", var.agentcore.policy_engine_id)) &&
+      can(regex("^[A-Za-z0-9]{1,128}$", var.agentcore.client_id)) &&
+      can(regex("^[a-f0-9]{64}$", var.agentcore.public_key)) &&
+      can(regex("^[A-Z0-9]{2,32}$", var.agentcore.workspace)) &&
+      can(regex("^[A-Za-z0-9_.-]{1,64}$", var.agentcore.agent)) &&
+      length(var.agentcore.member_group) > 0 && length(var.agentcore.member_group) <= 128 &&
+      trimspace(var.agentcore.member_group) == var.agentcore.member_group &&
+      var.agentcore.member_group == var.group &&
+      length(var.agentcore.admins) <= 10 &&
+      alltrue([for sub in var.agentcore.admins : can(regex("^[A-Za-z0-9_.:@+-]{1,128}$", sub))]), false
+    )
+    error_message = "Provide a matching Gateway and ARN, policy engine, role, client, host, public verification key, viewer group matching the Gateway member group and up to ten admin subjects."
+  }
+}

@@ -1,6 +1,36 @@
 # Operating Relaypage on AWS
 
-The stack uses one HTTP API, two on-demand arm64 Lambda functions, one private S3 bucket and an hourly EventBridge rule. Both functions use the same executable. The gateway handles HTTP requests, including authorization for every new video range. The retention function runs with a separate role and has no HTTP route. The stack expects an existing [Cognito user pool and dedicated public app client](identity.md).
+The base stack uses one HTTP API, two on-demand arm64 Lambda functions, one private S3 bucket and an hourly EventBridge rule. Both functions use the same executable. The gateway handles HTTP requests, including authorization for every new video range. The retention function runs with a separate role and has no HTTP route. The stack expects an existing [Cognito user pool and dedicated public app client](identity.md).
+
+## Optional managed catalog
+
+Set `agentcore` in private tfvars only for an existing member-only Gateway.
+Match the viewer group to the Gateway. This restricts old private links too.
+A non-null object provisions two on-demand DynamoDB tables and a third arm64
+Lambda. Stage with `enabled = false` to block invocations at zero concurrency.
+Keep the seed on the host. Verify all image digests, tables and indexes
+before enabling on-demand invocations. Test with synthetic links.
+
+The viewer can read catalog items. Cleanup can read and update them and query
+the due index. The tools role can publish to S3, remove staging objects,
+read and write catalog items, scan for administrator lists, query the owner
+index and insert single-use receipts. It cannot delete live objects.
+Restrict catalog access and backups. Records include personal identifiers,
+origin references, title, digest, deadlines and change history.
+
+Budget for receipt writes, catalog and index writes, storage, owner queries,
+administrator scans, consistent reads per managed page or range, hourly due
+queries, Lambda requests and duration, Gateway calls and logs. Receipts have
+a ten-minute TTL. Retired metadata is hidden after 180 days and scheduled
+for TTL deletion. DynamoDB removes expired items asynchronously. S3 archive
+retention is separate. Monitor failed cleanup runs and the due backlog.
+
+To suspend the integration, stop host calls, keep `agentcore` populated and
+set `enabled = false`. Review the plan for unchanged tables and viewer group.
+**Removing the object or setting it to null requests table destruction**
+and detaches catalog access. Deletion protection alone cannot prevent partial
+changes. Preserve permissions and restore a compatible image with the same
+catalog. Verify revoked links stay blocked and cleanup resumes before enabling.
 
 ## Check the stack without AWS credentials
 
@@ -70,7 +100,7 @@ keeps Docker credentials out of state and saved plans.
 Use the same checkout, path and Docker context for plan and apply. Pin the
 reviewed commit and check for untracked or ignored files in the build inputs.
 Terraform reads the context at apply time. Discard a plan if any input changes.
-The new digest becomes known after the push. Verify that both functions report
+The new digest becomes known after the push. Verify that all deployed functions report
 the same `Code.ResolvedImageUri` and the expected architecture. Keep this
 evidence private. A second plan with the same inputs and local image should be empty.
 
@@ -145,7 +175,7 @@ Archives use S3 Standard and remain until manually deleted by default. Set `arch
 - **Cleanup failure.** Check the cleanup function's Errors, Duration and Throttles, plus EventBridge FailedInvocations. Each run inspects up to 100 oldest live keys. An incomplete retirement leaves the expired live key for retry. Correct the permissions or service problem, then let the next run retry. For an authorized backlog drain, invoke the `cleanup_function` output with an empty JSON object, one run at a time. Check that the oldest due keys advance. A persistent error or more than 100 expirations per hour can delay physical removal. Already delivered bytes cannot be recalled.
 - **Publisher revocation.** Remove the digest, apply the reviewed update and verify that fresh upload and publish requests fail. A previously issued upload ticket may still stage bytes until it expires. Removing a publisher leaves existing links intact.
 - **Emergency public pause.** Set `public_enabled = false`, review and apply the configuration, then verify denial on an existing public link and a new public publish. This switch affects every public link. Re-enabling it can expose previously published, unexpired links again. Resolve unwanted publications before restoring access.
-- **Code rollback.** Restore a known-good source revision, preserve the current access and retention settings and review the new build and routing plan. Keep the previous digest available in ECR for a direct rollback via a reviewed Terraform image URI override. Verify both functions. A code rollback cannot recover deleted data.
+- **Code rollback.** Restore a known-good source revision, preserve the current access and retention settings and review the new build and routing plan. Keep the previous digest available in ECR for a direct rollback via a reviewed Terraform image URI override. Verify all deployed functions. A code rollback cannot recover deleted data.
 
 ### Take down one link
 

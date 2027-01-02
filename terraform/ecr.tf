@@ -16,7 +16,7 @@ resource "aws_ecr_repository_policy" "runtime" {
       Action    = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
       Condition = {
         ArnEquals = {
-          "aws:SourceArn" = [for role in ["gateway", "cleanup"] :
+          "aws:SourceArn" = [for role in local.function_names :
             "arn:aws:lambda:${var.aws_region}:${aws_ecr_repository.runtime.registry_id}:function:${local.name}-${role}-image"
           ]
         }
