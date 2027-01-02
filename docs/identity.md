@@ -24,6 +24,16 @@ The browser stores the signed ID token in a `Secure`, `HttpOnly`, `SameSite=Lax`
 
 Group changes and user revocation can take until [ID-token expiry](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-id-token.html) to affect an existing cookie. Cognito managed login may still have its own session and allow sign-in without prompting again. To end a session on a shared device, clear the viewer cookies and sign out of Cognito and any federated provider.
 
+## Diagnose callback failures
+
+The gateway emits one `viewer_callback_denied` event with a fixed reason per rejected callback. The client receives the same generic denial in every case. Existing gateway log retention and ingestion charges apply. No additional permissions are needed.
+
+- Check the browser flow and callback origin for missing, invalid or expired flow, state or parameter errors. Start again from the original link.
+- For exchange failures, check endpoint reachability and the public client configuration. For key or token failures, verify the issuer, audience, signing key availability, claims and expiry.
+- For `MissingGroup`, check that the intended reader belongs to the configured group. Keep the restriction enabled.
+
+Roll back to the previous reviewed image to remove these diagnostics. Never log error objects, callback parameters or identity data.
+
 ## Verify in a test environment
 
 - Use synthetic content. An anonymous private-link request should redirect to the configured login origin without returning page text, the link ID in the redirect URL, or media bytes.

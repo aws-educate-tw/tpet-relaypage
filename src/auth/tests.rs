@@ -99,6 +99,18 @@ async fn login_binds_callback_and_pkce_to_the_browser() {
         params["code_challenge"],
         B64.encode(Sha256::digest(verifier))
     );
+    let provider = auth.0.as_ref().unwrap();
+    let expired = format!("{state}.{verifier}.{nonce}.{ID}.0");
+    for (input, query, expected) in [
+        ("invalid", "", Denial::InvalidFlow),
+        (expired.as_str(), "", Denial::ExpiredFlow),
+        (flow, "error=synthetic", Denial::ProviderDeclined),
+        (flow, "state=wrong", Denial::StateMismatch),
+        (flow, "code=x&code=y", Denial::DuplicateParameter),
+        (flow, &format!("state={state}"), Denial::MissingCode),
+    ] {
+        assert_eq!(provider.complete(input, query).await.unwrap_err(), expected);
+    }
     for query in [
         "state=incorrect&code=synthetic".to_string(),
         format!("state={state}&code=x&code=y"),
@@ -107,12 +119,19 @@ async fn login_binds_callback_and_pkce_to_the_browser() {
     ] {
         let denied = auth.callback(&headers, &query).await;
         assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        assert_eq!(denied.headers().get_all(SET_COOKIE).iter().count(), 1);
         assert!(!denied.headers().contains_key(LOCATION));
         assert!(
             denied.headers()[SET_COOKIE]
                 .to_str()
                 .unwrap()
                 .contains("Max-Age=0")
+        );
+        assert!(
+            axum::body::to_bytes(denied.into_body(), 0)
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 }
@@ -179,16 +198,29 @@ async fn check_callback(id: &str) {
                 assert_eq!(grant["grant_type"], "authorization_code");
                 assert_eq!(grant["client_id"], "exampleclient");
                 assert_eq!(grant["redirect_uri"], "https://viewer.example.org/callback");
-                assert_eq!(grant["code"], "synthetic+code");
+                match grant["code"].as_str() {
+                    "rejected" => return StatusCode::BAD_REQUEST.into_response(),
+                    "malformed" => return Json(json!({"other": "synthetic"})).into_response(),
+                    _ => assert_eq!(grant["code"], "synthetic+code"),
+                }
                 assert_eq!(
                     B64.encode(Sha256::digest(&grant["code_verifier"])),
                     challenge
                 );
-                Json(json!({"id_token":token}))
+                Json(json!({"id_token":token})).into_response()
             },
         ),
     );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    for (code, reason) in [
+        ("rejected", Denial::ExchangeStatus),
+        ("malformed", Denial::ExchangeResponse),
+    ] {
+        let query = format!("code={code}&state={}", params["state"]);
+        let provider = auth.0.as_ref().unwrap();
+        let value = cookie(&with_cookie(flow), FLOW).unwrap().to_owned();
+        assert_eq!(provider.complete(&value, &query).await.unwrap_err(), reason);
+    }
     let query = format!("code=synthetic%2Bcode&state={}", params["state"]);
     let response = auth.callback(&with_cookie(flow), &query).await;
     server.abort();
@@ -229,24 +261,43 @@ async fn signed_session_requires_the_right_pool_client_group_and_nonce() {
             .unwrap(),
     );
     assert!(auth.authorize(&hdr, ID).await.is_ok());
-    assert!(provider.session(&token, "different", ID).await.is_err());
-    for (field, invalid) in [
-        ("iss", json!("https://issuer.example.org/other")),
-        ("aud", json!("otherclient")),
-        ("exp", json!(now)),
-        ("token_use", json!("access")),
-        ("cognito:groups", json!(["other"])),
-        ("cognito:groups", json!([])),
-        ("sub", json!("")),
+    assert_eq!(
+        provider.session(&token, "different", ID).await.unwrap_err(),
+        Denial::NonceMismatch
+    );
+    for (field, invalid, reason) in [
+        (
+            "iss",
+            json!("https://issuer.example.org/other"),
+            Denial::InvalidIssuer,
+        ),
+        ("aud", json!("otherclient"), Denial::InvalidAudience),
+        ("exp", json!(now), Denial::TokenTime),
+        ("token_use", json!("access"), Denial::InvalidToken),
+        ("cognito:groups", json!(["other"]), Denial::MissingGroup),
+        ("cognito:groups", json!([]), Denial::MissingGroup),
+        ("sub", json!(""), Denial::InvalidToken),
+        ("nonce", json!(null), Denial::ClaimFormat),
     ] {
         let mut changed = claims.clone();
         changed[field] = invalid;
         let invalid = encode(&header, &changed, &signer).unwrap();
-        assert!(provider.verify(&invalid).await.is_err(), "{field}");
+        assert_eq!(
+            provider.verify(&invalid).await.err(),
+            Some(reason),
+            "{field}"
+        );
     }
     header.kid = Some("unknown".to_owned());
     let unknown = encode(&header, &claims, &signer).unwrap();
-    assert!(provider.verify(&unknown).await.is_err());
+    assert_eq!(
+        provider.verify(&unknown).await.err(),
+        Some(Denial::KeyUnavailable)
+    );
+    assert_eq!(
+        provider.verify(&"x".repeat(3801)).await.err(),
+        Some(Denial::OversizedToken)
+    );
     let invalid = with_cookie(&format!("{SESSION}={token}x"));
     assert_eq!(
         auth.authorize(&invalid, ID).await.unwrap_err().status(),
