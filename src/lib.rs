@@ -9,3 +9,6 @@ pub mod dynamo;
 
 #[cfg(feature = "cloud")]
 pub mod proof;
+
+#[cfg(feature = "cloud")]
+pub mod manage;

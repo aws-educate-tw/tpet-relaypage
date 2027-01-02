@@ -254,4 +254,53 @@ mod tests {
         data["tool"] = json!("list_my_artifacts");
         assert!(call(&policy, &key, &data, 100).is_ok());
     }
+
+    #[tokio::test]
+    async fn reserve_exactly_once_even_for_concurrent_calls() {
+        use aws_sdk_dynamodb::{
+            Client, Config,
+            config::{BehaviorVersion, Credentials, Region},
+        };
+        use axum::{Json, Router, body::Bytes, http::StatusCode, routing::post};
+        use std::sync::{Arc, Mutex};
+        let seen = Arc::new(Mutex::new(std::collections::HashSet::new()));
+        let mock = Router::new().route(
+            "/",
+            post(move |body: Bytes| {
+                let seen = seen.clone();
+                async move {
+                    let req: Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(req["TableName"], "receipts");
+                    assert_eq!(req["ConditionExpression"], "attribute_not_exists(id)");
+                    assert_eq!(req["Item"]["ttl"]["N"], "700");
+                    let id = req["Item"]["id"]["S"].as_str().unwrap().to_owned();
+                    if seen.lock().unwrap().insert(id) {
+                        (StatusCode::OK, Json(json!({})))
+                    } else {
+                        (
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({"__type":"ConditionalCheckFailedException"})),
+                        )
+                    }
+                }
+            }),
+        );
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cfg = Config::builder()
+            .behavior_version(BehaviorVersion::latest())
+            .region(Region::new("us-east-1"))
+            .credentials_provider(Credentials::new("test", "example", None, None, "test"))
+            .endpoint_url(format!("http://{}", socket.local_addr().unwrap()))
+            .build();
+        let task = tokio::spawn(async move { axum::serve(socket, mock).await.unwrap() });
+        let db = Client::from_conf(cfg);
+        let call = |id| consume(&db, "receipts", id, 100);
+        let id = crate::model::random_hex();
+        let second = crate::model::random_hex();
+        let (a, b) = tokio::join!(call(&id), call(&id));
+        assert_ne!(a.is_ok(), b.is_ok());
+        assert!(call(&id).await.is_err());
+        call(&second).await.unwrap();
+        task.abort();
+    }
 }
