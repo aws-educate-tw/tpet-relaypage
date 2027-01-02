@@ -6,3 +6,6 @@ pub mod catalog;
 
 #[cfg(feature = "cloud")]
 pub mod dynamo;
+
+#[cfg(feature = "cloud")]
+pub mod proof;
