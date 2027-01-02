@@ -1,8 +1,12 @@
 mod auth;
 use tpet_relaypage::{catalog, model};
 #[cfg(feature = "cloud")]
+mod publish;
+#[cfg(feature = "cloud")]
 mod s3;
 mod storage;
+#[cfg(feature = "cloud")]
+mod tools;
 mod viewer;
 
 use anyhow::{Result, ensure};
@@ -285,6 +289,9 @@ async fn cloud() -> Result<()> {
         bucket: env::var("RELAYPAGE_BUCKET")?,
     });
     let catalog = cloud_catalog(&config)?;
+    if env::var_os("RELAYPAGE_TOOLS").is_some() {
+        return tools::run(&config, store, catalog).await;
+    }
     if env::var("RELAYPAGE_CLEANUP").as_deref() == Ok("true") {
         return lambda_runtime::run(service_fn(move |_: LambdaEvent<Value>| {
             let store = store.clone();
