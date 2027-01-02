@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 510" width="960" height="510" role="img" aria-labelledby="title detail">
+  <title id="title">Artifact Publisher · A fictional catalog search review</title>
+  <desc id="detail">The sample page compares search latency at the 95th percentile. It fell from 240 to 60 milliseconds with a new index.</desc>
+  <rect width="960" height="510" fill="#f7f6f0"/>
+  <g font-family="system-ui, sans-serif" fill="#183535">
+    <rect width="960" height="56" fill="#fafbf9"/>
+    <path d="M0 55.5H960" stroke="#dde5e0"/>
+    <g transform="translate(34 18) skewX(-12)">
+      <rect x="-4" y="3" width="16" height="20" rx="3" fill="#9cdfbc"/>
+      <rect width="16" height="20" rx="3" fill="#08756b"/>
+    </g>
+    <text x="58" y="34" font-weight="700" font-size="18" letter-spacing="-.5">Artifact Publisher</text>
+    <rect x="227" y="15" width="65" height="26" rx="6" fill="#e3f2ea"/>
+    <text x="259" y="33" text-anchor="middle" font-size="13" font-weight="600" fill="#185c45">Private</text>
+    <text x="927" y="33" text-anchor="end" font-size="13" fill="#526661">Expires May 1, 2030 · 12:00 UTC</text>
+    <g transform="translate(88 106)">
+      <g font-family="ui-monospace, monospace" font-size="14" font-weight="600" letter-spacing="1.3">
+        <text fill="#09675b">CATALOG / PR 42</text>
+        <text x="784" text-anchor="end">FICTIONAL EXAMPLE</text>
+      </g>
+      <path d="M0 18H784" stroke="#bdc9bd"/>
+      <text y="90" font-family="Georgia, serif" font-size="51" letter-spacing="-1.8">Search skips the full catalog scan.</text>
+      <g font-size="19" fill="#415552">
+        <text y="136">We now look up a product by its normalized name. On the same sample</text>
+        <text y="165">catalog, search took a quarter of the time at the 95th percentile.</text>
+      </g>
+      <g transform="translate(0 204)">
+        <rect width="784" height="162" rx="14" fill="#133e38"/>
+        <text x="32" y="39" font-family="ui-monospace, monospace" font-size="15" fill="#b6ded3">Search latency · p95 · 10,000 sample products</text>
+        <rect x="110" y="63" width="544" height="23" rx="4" fill="#efb47c"/>
+        <rect x="110" y="106" width="136" height="23" rx="4" fill="#83e0bb"/>
+        <g fill="#f3fff6" font-size="17">
+          <text x="32" y="81">Before</text>
+          <text x="32" y="124">After</text>
+          <g text-anchor="end" font-weight="600">
+            <text x="752" y="81">240 ms</text>
+            <text x="752" y="124">60 ms</text>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

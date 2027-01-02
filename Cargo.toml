@@ -1,16 +1,25 @@
 [package]
-name = "tpet-relaypage"
+name = "tpet-artifact-publisher"
 version = "0.2.0"
 edition = "2024"
 license = "MIT"
 description = "Publish access-controlled HTML and MP4 links from an MCP client"
-repository = "https://github.com/aws-educate-tw/tpet-relaypage"
+repository = "https://github.com/aws-educate-tw/tpet-artifact-publisher"
 publish = false
+
+# Keep the library import path stable for existing gateway integrations.
+[lib]
+name = "tpet_relaypage"
 
 [[bin]]
 name = "relaypage"
 path = "src/main.rs"
 required-features = ["gateway"]
+
+[[bin]]
+name = "artifact-publisher-mcp"
+path = "src/bin/artifact-publisher-mcp.rs"
+required-features = ["mcp"]
 
 [[bin]]
 name = "relaypage-mcp"

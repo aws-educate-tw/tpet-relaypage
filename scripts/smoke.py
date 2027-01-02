@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import tempfile
 import time
+import tomllib
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -114,8 +115,8 @@ def verify_browser(origin, page_url, video_url, private_url, reader):
         )
 
 
-def check(mcp, root, origin, reader, browser):
-    send(
+def discover(mcp):
+    initialized = send(
         mcp,
         "initialize",
         {
@@ -125,9 +126,35 @@ def check(mcp, root, origin, reader, browser):
         },
         1,
     )
+    package = tomllib.loads(Path("Cargo.toml").read_text())["package"]
+    assert initialized["serverInfo"]["name"] == "tpet-artifact-publisher"
+    assert initialized["serverInfo"]["version"] == package["version"]
     send(mcp, "notifications/initialized", {})
     tools = send(mcp, "tools/list", {}, 2)["tools"]
-    assert {tool["name"] for tool in tools} == {"publish_html", "publish_video"}
+    by_name = {tool["name"]: tool for tool in tools}
+    assert set(by_name) == {"publish_artifact", "publish_html", "publish_video"}
+    tool = by_name["publish_artifact"]
+    assert tool["title"] == "Artifact Publisher"
+    schema = tool["inputSchema"]
+    assert schema["type"] == "object" and not schema["additionalProperties"]
+    for key in ("html", "path"):
+        assert key not in schema.get("required", [])
+        assert schema["properties"][key]["type"] == "string"
+
+
+def reject(mcp, number, **args):
+    params = {"name": "publish_artifact", "arguments": args}
+    assert send(mcp, "tools/call", params, number)["isError"]
+
+
+def check(mcp, root, origin, reader, browser):
+    discover(mcp)
+    reject(mcp, 10)
+    reject(mcp, 11, html="example", path="clip.mp4")
+    reject(mcp, 12, html="example", path=None)
+    reject(mcp, 13, html="example", visiblity="public")
+    reject(mcp, 14, html="  ")
+    reject(mcp, 15, path="../clip.mp4")
 
     def publish(number, name, **args):
         result = send(mcp, "tools/call", {"name": name, "arguments": args}, number)
@@ -137,7 +164,7 @@ def check(mcp, root, origin, reader, browser):
         return url
 
     cookie = "relaypage-dev=" + reader
-    private = publish(3, "publish_html", html="<h1>Private fixture</h1>")
+    private = publish(3, "publish_artifact", html="<h1>Private fixture</h1>")
     assert b"Private fixture" not in fetch(private, 403)
     assert b"Private fixture" in fetch(private, 200, Cookie=cookie)
     html = Path("examples/explainer.html").read_text()
@@ -178,7 +205,7 @@ def check(mcp, root, origin, reader, browser):
     else:
         # A file-type box suffices for the HTTP range test. It is not playable.
         path.write_bytes(b"\x00\x00\x00\x10ftypisom\x00\x00\x00\x00")
-    video = publish(5, "publish_video", path=path.name, visibility="public")
+    video = publish(5, "publish_artifact", path=path.name, visibility="public")
     media = video.replace("/v/", "/media/")
     assert fetch(media, 206, Range="bytes=4-7") == b"ftyp"
     fetch(media, 416, Range="bytes=999999999-")
@@ -209,13 +236,14 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         reader = secrets.token_hex(32)
         token = secrets.token_hex(32)
-        env = {"PATH": os.environ["PATH"], "RELAYPAGE_TOKEN": token}
+        env = {"PATH": os.environ["PATH"]}
         gateway = subprocess.Popen(
             ["target/debug/relaypage"],
             stderr=subprocess.PIPE,
             text=True,
             env=dict(
                 env,
+                RELAYPAGE_TOKEN=token,
                 RELAYPAGE_PORT="0",
                 RELAYPAGE_PUBLIC_ENABLED="true",
                 RELAYPAGE_DEV_READER=reader,
@@ -227,14 +255,41 @@ def main():
                 "Ephemeral development gateway on http://127.0.0.1:"
             ), ready
             origin = ready.strip().split()[-1]
+            command = ["target/debug/artifact-publisher-mcp"]
+            settings = dict(
+                env,
+                ARTIFACT_PUBLISHER_TOKEN=token,
+                ARTIFACT_PUBLISHER_URL=origin,
+                ARTIFACT_PUBLISHER_ROOT=directory,
+            )
+            for key in ("URL", "TOKEN", "ROOT", "ALLOW_PUBLIC"):
+                mixed = settings | {"RELAYPAGE_" + key: "true"}
+                result = subprocess.run(
+                    command, env=mixed, input="", text=True, capture_output=True, timeout=5
+                )
+                assert result.returncode and "Do not mix" in result.stderr
+                assert token not in result.stderr + result.stdout
             with subprocess.Popen(
                 ["target/debug/relaypage-mcp"],
                 env=dict(
                     env,
+                    RELAYPAGE_TOKEN=token,
                     RELAYPAGE_URL=origin,
-                    RELAYPAGE_ALLOW_PUBLIC="true",
-                    RELAYPAGE_ROOT=directory,
                 ),
+                text=True,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            ) as legacy:
+                discover(legacy)
+                reject(legacy, 3, html="example", visibility="public")
+                params = {"name": "publish_html", "arguments": {"html": "Legacy client"}}
+                reply = send(legacy, "tools/call", params, 4)
+                assert not reply.get("isError")
+                assert b"Legacy client" not in fetch(reply["content"][0]["text"], 403)
+
+            with subprocess.Popen(
+                command,
+                env=dict(settings, ARTIFACT_PUBLISHER_ALLOW_PUBLIC="true"),
                 text=True,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
