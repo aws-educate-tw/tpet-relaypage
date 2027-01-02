@@ -6,6 +6,7 @@
 import asyncio
 from hashlib import sha256
 import json
+import logging
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -46,6 +47,74 @@ class Slack(Fixture):
         body = {**self.body, **overrides}
         asyncio.run(plugin.respond(ack, body, {"value": key, "action_id": code}))
         ack.assert_awaited_once()
+
+    def check_click(self, key, *outcomes, **kwargs):
+        with self.assertLogs("artifact_publisher") as logs:
+            self.click(key, **kwargs)
+        prefix = "WARNING:artifact_publisher:artifact_publisher "
+        self.assertEqual(logs.output, [prefix + event for event in ("click_received", *outcomes)])
+
+    def test_html_callback_events_and_replay(self):
+        self.request(**self.publish)
+        key, = plugin._pending
+        for field in ("user", "team", "channel"):
+            self.check_click(key, "requester_failed", **{field: {"id": "OTHER"}})
+        self.api.dispatch.assert_not_called()
+        self.check_click(key, "write_returned", "complete")
+        self.check_click(key, "pending_missing")
+        self.api.dispatch.assert_called_once()
+
+    def test_callback_stops_before_gateway(self):
+        for event, change in [
+            ("deadline_failed", patch.object(plugin, "monotonic", return_value=float("inf"))),
+            ("session_failed", patch.object(plugin.identity, "connection", side_effect=ValueError("private"))),
+            ("session_failed", patch.object(plugin.identity, "connection", return_value=("other", self.connection.return_value[1]))),
+            ("session_failed", patch.object(plugin.identity, "connection", return_value=("reader", ("slack:TTEAM:UALICE", 2)))),
+            ("session_failed", patch.object(self.slack, "users_info", side_effect=ValueError("private"))),
+        ]:
+            with self.subTest(event=event):
+                self.request(**self.publish)
+                key, = plugin._pending
+                with change:
+                    self.check_click(key, event, "outcome_unknown")
+                self.check_click(key, "pending_missing")
+        self.request(**self.publish)
+        self.seed.write_text("invalid")
+        self.check_click(next(iter(plugin._pending)), "sign_failed", "outcome_unknown")
+        self.api.dispatch.assert_not_called()
+
+    def test_gateway_callback_failures_do_not_retry(self):
+        for event, outcome in [
+            ("gateway_send_failed", TimeoutError("private")),
+            ("gateway_rejected", {"error": "private"}),
+            ("tool_error", {"result": {"structuredContent": {"error": "private"}}}),
+        ]:
+            with self.subTest(event=event):
+                self.request(**self.publish)
+                key, = plugin._pending
+                self.api.dispatch.reset_mock()
+                self.api.dispatch.side_effect = [outcome]
+                self.check_click(key, event, "outcome_unknown")
+                self.check_click(key, "pending_missing")
+                self.api.dispatch.assert_called_once()
+
+    def test_receipt_failure_does_not_repeat_write_or_message(self):
+        self.request(**self.publish)
+        key, = plugin._pending
+        self.slack.chat_postEphemeral.reset_mock()
+        self.slack.chat_postEphemeral.side_effect = RuntimeError(self.url)
+        self.check_click(key, "write_returned", "receipt_failed")
+        self.check_click(key, "pending_missing")
+        self.slack.chat_postEphemeral.assert_called_once()
+        self.api.dispatch.assert_called_once()
+        self.assertEqual(len(self.writes), 1)
+
+    def test_logging_failure_keeps_successful_receipt(self):
+        self.request(**self.publish)
+        with patch.object(logging.getLogger("artifact_publisher"), "warning", side_effect=RuntimeError("private")):
+            self.click(next(iter(plugin._pending)))
+        self.assertEqual(len(self.writes), 1)
+        self.assertIn(self.url, str(self.slack.chat_postEphemeral.call_args))
 
     def test_one_member_tool_and_unchanged_signed_route(self):
         ctx = Mock()
@@ -105,7 +174,7 @@ class Slack(Fixture):
     def test_cancel_expiry_and_recheck(self):
         self.request(**self.publish)
         key, = plugin._pending
-        self.click(key, plugin.CANCEL)
+        self.check_click(key, "cancelled", code=plugin.CANCEL)
         self.assertIn("Request discarded", str(self.slack.chat_postEphemeral.call_args))
         self.click(key)
         self.request(**self.publish)
