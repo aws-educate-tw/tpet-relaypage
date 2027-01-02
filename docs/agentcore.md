@@ -1,7 +1,7 @@
-# Personal publishing with AgentCore
+# Artifact Publisher with AgentCore
 
 This optional integration connects an existing Slack host and an existing
-Amazon Bedrock AgentCore Gateway to Relaypage. The original HTTP and stdio
+Amazon Bedrock AgentCore Gateway to Artifact Publisher. The original HTTP and stdio
 publisher paths still use independent tokens. Use personal Gateway publishing
 when you need to know who requested a page.
 
@@ -30,10 +30,25 @@ participants or the model. Use a trusted private channel when appropriate.
 Cancel and timeout discard the proposal. A restart drops pending approvals.
 After an uncertain result, check your links before requesting a new write.
 
+### Example requests
+
+Mention your agent in a supported Slack conversation. You can use ordinary
+language without naming the tool.
+
+- "Turn this fictional review into a private HTML page. Delete it tomorrow."
+- "Use Artifact Publisher to publish the approved demo video as a public link."
+- "List my artifacts."
+- "Who requested this page?" Include the exact viewer URL in a trusted conversation.
+- "Extend the deadline for this link by a day." Include the ID and current revision.
+
 ## Tool contract
 
-Hermes exposes one tool named `relaypage` with an `action` field.
-Only the trusted host invokes the underlying signed tools.
+Hermes exposes one tool named `publish_artifact` with an `action` field.
+This replaces the v0.2.0 tool name `relaypage`. Follow the
+[host upgrade steps](../hermes/README.md#upgrade-from-v020) to update
+agent instructions and refresh discovery. Only the trusted host invokes
+the underlying signed tools on the reserved `Relaypage` target.
+The [stdio MCP server](mcp.md) has a separate tool contract.
 
 | Action | Arguments | Result for the requester |
 | --- | --- | --- |

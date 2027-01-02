@@ -1,4 +1,4 @@
-"""Trusted Slack context and host-only AgentCore calls for Relaypage."""
+"""Trusted Slack context and host-only AgentCore calls for Artifact Publisher."""
 from contextvars import copy_context
 from dataclasses import dataclass
 import hashlib
@@ -21,7 +21,7 @@ WRITES = {"publish_html", "begin_video", "publish_video", "revoke_artifact", "up
 
 def require(condition):
     if not condition:
-        raise ValueError("Relaypage request refused")
+        raise ValueError("Artifact Publisher request refused")
 
 
 def protected(path):

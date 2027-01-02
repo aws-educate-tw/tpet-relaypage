@@ -47,8 +47,34 @@ class Slack(Fixture):
         asyncio.run(plugin.respond(ack, body, {"value": key, "action_id": code}))
         ack.assert_awaited_once()
 
+    def test_one_member_tool_and_unchanged_signed_route(self):
+        ctx = Mock()
+        ctx.get_config.return_value = self.config
+        plugin.register(ctx)
+        ctx.register_tool.assert_called_once()
+        tool = ctx.register_tool.call_args.kwargs
+        self.assertEqual(tool["name"], "publish_artifact")
+        self.assertEqual(tool["schema"]["name"], tool["name"])
+        self.assertIn("Artifact Publisher", tool["schema"]["description"])
+        self.assertEqual(tool["toolset"], "agentcore")
+        actions = tool["schema"]["parameters"]["properties"]["action"]["enum"]
+        self.assertCountEqual(actions, ["publish_html", "publish_video", "get_artifact",
+                                      "list_my_artifacts", "list_artifacts", "update_expiration",
+                                      "revoke_artifact"])
+        reply = tool["handler"]({"action": "list_my_artifacts"})
+        self.assertIn("Results sent privately", reply)
+        self.assertEqual(self.api.dispatch.call_args.args[1]["tool"], "Relaypage___list_my_artifacts")
+        self.assert_publisher_message()
+
+    def assert_publisher_message(self):
+        message = self.slack.chat_postEphemeral.call_args.kwargs
+        self.assertEqual(message["text"], "Artifact Publisher")
+        self.assertEqual(message["blocks"][0], {
+            "type": "header", "text": {"type": "plain_text", "text": "Artifact Publisher"}})
+
     def test_preview_and_single_use(self):
         reply = self.request(**self.publish)
+        self.assert_publisher_message()
         self.assertNotIn("Private</p>", reply["message"])
         for phrase in ("Title: Demo", "Expiry: No expiration", "Only authorized signed-in", "Cancel discards"):
             self.assertIn(phrase, str(self.slack.chat_postEphemeral.call_args))
@@ -62,6 +88,7 @@ class Slack(Fixture):
         self.click(key)
         self.assertEqual(len(self.writes), 1)
         self.assertEqual(self.writes[0]["args"]["visibility"], "private")
+        self.assert_publisher_message()
         self.assertIn(self.url, str(self.slack.chat_postEphemeral.call_args))
         self.slack.chat_postMessage.assert_not_called()
 

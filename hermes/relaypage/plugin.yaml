@@ -1,3 +1,3 @@
 name: relaypage
-version: "0.2.0"
-description: "Requester-bound, private Slack approvals for Relaypage through AgentCore."
+version: "0.3.0"
+description: "Artifact Publisher with private Slack approvals through AgentCore."
