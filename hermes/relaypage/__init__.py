@@ -1,6 +1,7 @@
 """Hermes tools and private Slack confirmations. The model never receives links or proofs."""
 import asyncio
 from copy import deepcopy
+from hashlib import sha256
 import json
 import os
 import re
@@ -89,7 +90,15 @@ def preview(api, host, action, args, config_file):
         if action == "publish_video":
             name = args.pop("path")
             args.update(host.video(name))
-        text = json.dumps({**args, "file": name}, ensure_ascii=False, indent=2)
+        display = dict(args, file=name)
+        if name is None:
+            data = args["html"].encode()
+            require(0 < len(data) <= 512 * 1024)
+            display.update(size=len(data), sha256=sha256(data).hexdigest())
+            if len(json.dumps(args["html"], ensure_ascii=False)) > 30000:
+                display["html"] = args["html"][:4000]
+                display["warning"] = "Partial preview. Check the full source before confirming."
+        text = json.dumps(display, ensure_ascii=False, indent=2)
     else:
         row = host.call("get_artifact", {"id": args["id"]})
         require(row["id"] == args["id"] and row["revision"] == args["revision"])
@@ -105,9 +114,7 @@ def preview(api, host, action, args, config_file):
     if revoke:
         access += " Revoking stops access and deletes the content."
     text = f"{access}\nTitle: {row['title']}\nExpiry: {expiry}\nCancel discards this request.\n\n{text}"
-    caption = "Confirm public access" if public else "Confirm"
-    if revoke:
-        caption = "Revoke and delete"
+    caption = "Revoke and delete" if revoke else ("Confirm public access" if public else "Confirm")
     key = secrets.token_hex(16)
     timer = Timer(600, drop, args=(key,))
     timer.daemon = True
