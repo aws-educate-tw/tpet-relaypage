@@ -46,7 +46,7 @@ pub struct Request {
     pub on_expire: Option<Retention>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Manifest {
     pub kind: Kind,
     pub size: u64,

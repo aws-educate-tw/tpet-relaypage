@@ -1,4 +1,6 @@
 use super::*;
+use crate::storage::sweep;
+mod managed;
 use axum::{body::Body, http::Request as HttpRequest};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
@@ -8,6 +10,7 @@ fn app() -> App {
         origin: "https://viewer.example.org".into(),
         viewer_via_edge: None,
         store: Arc::new(Memory::new("https://viewer.example.org".into())),
+        catalog: None,
         publishers: Arc::new(HashMap::from([
             (digest(b"editor"), false),
             (digest(b"publisher"), true),

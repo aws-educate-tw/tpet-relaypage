@@ -79,7 +79,7 @@ impl Auth {
         let Some(provider) = &self.0 else {
             return Err(StatusCode::FORBIDDEN.into_response());
         };
-        if !crate::valid_id(id) {
+        if !crate::catalog::viewer_id(id) {
             return Err(StatusCode::FORBIDDEN.into_response());
         }
         if let Some(token) = cookie(headers, SESSION) {
@@ -187,7 +187,7 @@ impl Cognito {
             .ok()
             .context("invalid login")?;
         ensure!(
-            crate::valid_id(id) && until.parse::<u64>()? > get_current_timestamp(),
+            crate::catalog::viewer_id(id) && until.parse::<u64>()? > get_current_timestamp(),
             "invalid login"
         );
         ensure!(

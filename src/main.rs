@@ -1,5 +1,5 @@
 mod auth;
-use tpet_relaypage::model;
+use tpet_relaypage::{catalog, model};
 #[cfg(feature = "cloud")]
 mod s3;
 mod storage;
@@ -19,7 +19,7 @@ use chrono::Utc;
 use model::*;
 use serde_json::{Value, json};
 use std::{collections::HashMap, env, sync::Arc};
-use storage::{Memory, Storage, sweep};
+use storage::{Memory, Storage, sweep_all};
 use subtle::ConstantTimeEq;
 
 #[derive(Clone)]
@@ -27,6 +27,7 @@ struct App {
     origin: String,
     viewer_via_edge: Option<bool>,
     store: Arc<dyn Storage>,
+    catalog: Option<Arc<dyn catalog::Catalog>>,
     publishers: Arc<HashMap<String, bool>>,
     public: bool,
     auth: auth::Auth,
@@ -239,6 +240,7 @@ async fn local() -> Result<()> {
         origin: origin.clone(),
         viewer_via_edge: None,
         store: store.clone(),
+        catalog: None,
         auth: auth::Auth::from_env(&origin)?,
         publishers: Arc::new(HashMap::from([(digest(key.as_bytes()), true)])),
         public: public_enabled(),
@@ -247,7 +249,10 @@ async fn local() -> Result<()> {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-            if sweep(store.as_ref(), Utc::now().timestamp()).await.is_err() {
+            if sweep_all(store.as_ref(), None, Utc::now().timestamp())
+                .await
+                .is_err()
+            {
                 eprintln!("Local sweep incomplete");
             }
         }
@@ -258,6 +263,20 @@ async fn local() -> Result<()> {
 }
 
 #[cfg(feature = "cloud")]
+fn cloud_catalog(config: &aws_config::SdkConfig) -> Result<Option<Arc<dyn catalog::Catalog>>> {
+    let table = match env::var("RELAYPAGE_TABLE") {
+        Ok(table) => table,
+        Err(env::VarError::NotPresent) => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    ensure!(!table.is_empty(), "empty catalog name");
+    Ok(Some(Arc::new(tpet_relaypage::dynamo::Dynamo {
+        client: aws_sdk_dynamodb::Client::new(config),
+        table,
+    })))
+}
+
+#[cfg(feature = "cloud")]
 async fn cloud() -> Result<()> {
     use lambda_runtime::{LambdaEvent, service_fn};
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
@@ -265,11 +284,13 @@ async fn cloud() -> Result<()> {
         client: aws_sdk_s3::Client::new(&config),
         bucket: env::var("RELAYPAGE_BUCKET")?,
     });
+    let catalog = cloud_catalog(&config)?;
     if env::var("RELAYPAGE_CLEANUP").as_deref() == Ok("true") {
         return lambda_runtime::run(service_fn(move |_: LambdaEvent<Value>| {
             let store = store.clone();
+            let catalog = catalog.clone();
             async move {
-                let count = sweep(store.as_ref(), Utc::now().timestamp())
+                let count = sweep_all(store.as_ref(), catalog.as_deref(), Utc::now().timestamp())
                     .await
                     .map_err(|_| std::io::Error::other("Retention batch incomplete"))?;
                 eprintln!("Retired {count} objects");
@@ -288,6 +309,7 @@ async fn cloud() -> Result<()> {
             .map(|s| s.parse())
             .transpose()?,
         store,
+        catalog,
         dev_reader: None,
         publishers: Arc::new(serde_json::from_str(&env::var("RELAYPAGE_PUBLISHERS")?)?),
         public: public_enabled(),

@@ -1,4 +1,7 @@
-use crate::model::*;
+use crate::{
+    catalog::{Catalog, Record, managed_id},
+    model::*,
+};
 use anyhow::{Result, bail, ensure};
 use async_trait::async_trait;
 use axum::body::Bytes;
@@ -63,7 +66,55 @@ pub async fn sweep(storage: &dyn Storage, now: i64) -> Result<usize> {
     Ok(completed)
 }
 
+async fn retire_managed(
+    store: &dyn Storage,
+    db: &dyn Catalog,
+    mut row: Record,
+    now: i64,
+) -> Result<()> {
+    ensure!(managed_id(&row.id), "invalid catalog key");
+    row.claim(now)?;
+    db.save(&row).await?;
+    let live = format!("live/{}", row.id);
+    if matches!(row.on_expire, Retention::Archive) && !row.archive_copied {
+        let Some(object) = store.head(&live).await? else {
+            bail!("missing archive source");
+        };
+        ensure!(object.manifest == row.manifest, "changed source");
+        store
+            .copy(&live, &format!("archive/{}", row.id), &object.etag)
+            .await?;
+        row.archive_copied = true;
+        row.revision += 1;
+        db.save(&row).await?;
+    }
+    store.remove(&format!("stage/{}", row.id)).await?;
+    store.remove(&live).await?;
+    row.finish(now)?;
+    db.save(&row).await
+}
+
+pub async fn sweep_all(store: &dyn Storage, db: Option<&dyn Catalog>, now: i64) -> Result<usize> {
+    // Both queues can make progress even if one has a failed item.
+    let legacy = sweep(store, now).await;
+    let Some(db) = db else { return legacy };
+    let mut completed = 0;
+    let mut failed = false;
+    for row in db.due(now).await? {
+        if retire_managed(store, db, row, now).await.is_ok() {
+            completed += 1;
+        } else {
+            failed = true;
+        }
+    }
+    ensure!(!failed, "managed retirement incomplete");
+    Ok(legacy? + completed)
+}
+
 pub fn upload_seconds(id: &str, now: i64) -> Result<i64> {
+    if managed_id(id) {
+        return Ok(300);
+    }
     ensure!(valid_id(id), "invalid id");
     let remaining = id[..10].parse::<i64>()? - now;
     ensure!(remaining > 0, "expired upload");
