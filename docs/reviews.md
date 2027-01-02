@@ -42,3 +42,17 @@ reviewed SHA without AWS access. Neither job approves, merges or deploys.
 Use at most 10 files, 400 changed lines and 32,000 patch bytes per PR. Split larger
 changes. Forks, renames, missing patches and stale or draft PRs require separate
 review. Inspect the run summary for findings in the order of the PR files.
+
+## Renaming the repository
+
+The trusted review and release workflows and the release helper use the
+same exact repository name. Keep the existing review opt-in variable.
+Before a rename, freeze unrelated merges and have both reviewers check a
+transition PR that sets all three guards to the destination name. Leave
+the package version unchanged. Publication skips the old repository
+name after that merge.
+
+Rename the existing repository in place and verify its immutable ID and
+main commit. Replace the review role's exact workflow reference and SHA
+in one reviewed update. Keep the audience, event and model grants fixed.
+Verify both reviewers on the next PR before resuming releases.

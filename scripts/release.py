@@ -8,7 +8,7 @@ import subprocess
 import tomllib
 
 
-REPOSITORY = "aws-educate-tw/tpet-relaypage"
+REPOSITORY = "aws-educate-tw/tpet-artifact-publisher"
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 
@@ -82,7 +82,7 @@ def publish(sha, tag):
         {
             "tag_name": tag,
             "target_commitish": sha,
-            "name": f"Relaypage {tag}",
+            "name": f"Artifact Publisher {tag}",
             "body": (
                 "Source for the Rust MCP publisher, HTML and MP4 gateway, "
                 "and Terraform configuration. See the README for setup. "
