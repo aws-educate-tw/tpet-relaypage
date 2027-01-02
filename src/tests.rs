@@ -1,6 +1,8 @@
 use super::*;
 use crate::storage::sweep;
 mod managed;
+#[cfg(feature = "cloud")]
+pub(crate) mod management;
 use axum::{body::Body, http::Request as HttpRequest};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
