@@ -193,6 +193,7 @@ class Protocol(Fixture):
         bad_url = "https://other.example.org/x?private"
         check("ticket_host_failed", result(dict(ticket, upload_url=bad_url)))
         check("ticket_headers_failed", result(dict(ticket, headers={"authorization": "private"})))
+        check("ticket_headers_failed", result(dict(ticket, headers={"X-Amzn-Trace-Id": "private"})))
         check("put_send_failed", result(ticket), send=OSError("private"))
         check("put_response_failed", result(ticket), receive=OSError("private"))
         check("put_rejected 403 AccessDenied", result(ticket), status=403, code="AccessDenied")

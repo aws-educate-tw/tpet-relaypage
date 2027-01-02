@@ -14,6 +14,25 @@ pub struct S3 {
     pub bucket: String,
 }
 
+const TRACE: &str = "x-amzn-trace-id";
+
+fn check_signed_headers(url: &str) -> Result<()> {
+    let url = url::Url::parse(url)?;
+    let mut lists = url
+        .query_pairs()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("X-Amz-SignedHeaders"));
+    let (_, names) = lists.next().context("missing signed headers")?;
+    ensure!(
+        lists.next().is_none()
+            && !names.is_empty()
+            && !names
+                .split(';')
+                .any(|name| name.eq_ignore_ascii_case(TRACE)),
+        "unexpected upload signature requirements"
+    );
+    Ok(())
+}
+
 #[async_trait]
 impl Storage for S3 {
     async fn ticket(&self, id: String, manifest: Manifest) -> Result<Ticket> {
@@ -33,11 +52,15 @@ impl Storage for S3 {
                 lifetime as u64,
             ))?)
             .await?;
+        // The SDK adds Lambda's recursion trace even to presigned requests.
+        // It belongs to this invocation and must never leave in a client ticket.
+        check_signed_headers(signed.uri())?;
         Ok(Ticket {
             id,
             upload_url: signed.uri().to_owned(),
             headers: signed
                 .headers()
+                .filter(|(name, _)| !name.eq_ignore_ascii_case(TRACE))
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
                 .collect(),
         })
@@ -140,6 +163,37 @@ mod tests {
     use super::*;
     use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
 
+    #[test]
+    fn refuse_signed_trace_or_ambiguous_header_list() {
+        for query in [
+            "other=example",
+            "X-Amz-SignedHeaders=",
+            "X-Amz-SignedHeaders=host%3BX-Amzn-Trace-Id",
+            "X-Amz-SignedHeaders=host&X-Amz-SignedHeaders=host",
+        ] {
+            assert!(check_signed_headers(&format!("https://example.org/?{query}")).is_err());
+        }
+    }
+
+    #[test]
+    fn lambda_upload_contract() {
+        // Run the SDK in a separate process so parallel tests never share environment changes.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "s3::tests::upload_is_bound_to_the_manifest_size_and_checksum",
+            ])
+            .env("AWS_LAMBDA_FUNCTION_NAME", "example")
+            .env("_X_AMZN_TRACE_ID", "Root=synthetic")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && report.contains("1 passed"),
+            "{report}"
+        );
+    }
+
     #[tokio::test]
     async fn upload_is_bound_to_the_manifest_size_and_checksum() {
         let config = aws_sdk_s3::Config::builder()
@@ -160,6 +214,11 @@ mod tests {
         };
         let id = format!("{NEVER}a{}", random_hex());
         let ticket = store.ticket(id.clone(), manifest).await.unwrap();
+        assert!(!ticket.headers.contains_key("x-amzn-trace-id"));
+        assert!(ticket.headers.keys().all(|k| matches!(
+            k.as_str(),
+            "content-length" | "content-type" | "host" | "if-none-match"
+        ) || k.starts_with("x-amz-")));
         let url = url::Url::parse(&ticket.upload_url).unwrap();
         assert_eq!(url.path(), format!("/stage/{id}"));
         let params = url
