@@ -213,6 +213,7 @@ async fn private_by_default_and_only_sandboxed_content_reaches_the_reader() {
     assert_eq!(status, Status::FORBIDDEN);
     let denied = std::str::from_utf8(&body).unwrap();
     assert!(denied.contains("Access denied"));
+    assert!(denied.contains("<title>Artifact Publisher</title>"));
     assert!(!denied.contains("Example report") && !denied.contains("Hidden label"));
     let (status, h, body) = read(&app, &path, true, None).await;
     assert_eq!(status, Status::OK);
@@ -225,6 +226,7 @@ async fn private_by_default_and_only_sandboxed_content_reaches_the_reader() {
     );
     let html = std::str::from_utf8(&body).unwrap();
     for fragment in [
+        "<strong>Artifact Publisher</strong>",
         "sandbox ",
         "srcdoc=",
         "&lt;main class=&quot;layout&quot;",

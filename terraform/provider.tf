@@ -18,10 +18,10 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project     = "TPET Relaypage"
-      Service     = "relaypage"
+      Project     = "TPET Artifact Publisher"
+      Service     = "artifact-publisher"
       Environment = var.environment
-      Repository  = "aws-educate-tw/tpet-relaypage"
+      Repository  = "aws-educate-tw/tpet-artifact-publisher"
       ManagedBy   = "terraform"
     }
   }
