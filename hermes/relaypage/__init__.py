@@ -9,7 +9,7 @@ import secrets
 from threading import Lock, Timer
 from time import monotonic
 
-from .host import Host, require
+from .host import Host, event, on_failure, require
 from .identity import wire
 
 PRODUCT = "Artifact Publisher"
@@ -131,6 +131,7 @@ def preview(api, host, action, args, config_file):
                    for code, title in [(CONFIRM, caption), (CANCEL, "Cancel")]]
         buttons[0]["style"] = "danger" if public or revoke else "primary"
         private(api, host, action + " · Confirm once within 10 minutes\n" + text, buttons)
+        event("preview_sent")
     except Exception:
         drop(key)
         timer.cancel()
@@ -181,29 +182,42 @@ def commit(host, operation, args, name, config_file, deadline, timer):
     timer.cancel()
     api = slack()
     try:
-        current = Host.current(config_file)
-        require(current.origin == host.origin and current.config == host.config and current.binding == host.binding)
-        host.member(api)
-        require(monotonic() < deadline)
+        with on_failure("session_failed"):
+            current = Host.current(config_file)
+            require(current.origin == host.origin and current.config == host.config and current.binding == host.binding)
+            host.member(api)
+        with on_failure("deadline_failed"):
+            require(monotonic() < deadline)
         result = (host.publish_video(name, args) if name
                   else host.call(operation, args, confirmed=True))
-        if operation == "revoke_artifact":
-            result.pop("url", None)
+    except Exception:
+        event("outcome_unknown")
+        private(api, host, "Outcome unconfirmed. Check your artifacts first. If signed out, sign in from Slack app Home.")
+        return
+    event("write_returned")
+    if operation == "revoke_artifact":
+        result.pop("url", None)
+    try:
         deliver(api, host, result)
     except Exception:
-        private(api, host, "Outcome unconfirmed. Check your artifacts first. If signed out, sign in from Slack app Home.")
+        event("receipt_failed")
+        return
+    event("complete")
 
 
 async def respond(ack, body, action):
     await ack()
+    event("click_received")
     key, code = action.get("value"), action.get("action_id")
     with _lock:
         row = _pending.get(key)
         if not row or body.get("type") != "block_actions" or code not in (CONFIRM, CANCEL):
+            event("pending_missing")
             return
         host = row[0]
         if any(body.get(k, {}).get("id") != host.origin[v] for k, v in
                [("team", "workspace"), ("channel", "channel"), ("user", "user")]):
+            event("requester_failed")
             return
         del _pending[key]
     try:
@@ -211,9 +225,10 @@ async def respond(ack, body, action):
             await asyncio.to_thread(host.session.run, commit, *row)
         else:
             row[-1].cancel()
+            event("cancelled")
             await asyncio.to_thread(private, slack(), host, "Request discarded. Nothing changed.")
     except Exception:
-        pass  # A failed receipt must never retry a write or leak its contents.
+        event("callback_failed")
 
 
 async def opened(ack, **kwargs):

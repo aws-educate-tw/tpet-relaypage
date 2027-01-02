@@ -121,16 +121,83 @@ class Protocol(Fixture):
         conn = connection.return_value
         conn.getresponse.return_value.status = 200
         with patch.object(self.host, "call", side_effect=[ticket, {"id": "done"}]) as call:
-            answer = self.host.publish_video("movie.mp4", self.host.video("movie.mp4"))
+            with self.assertLogs("artifact_publisher") as logs:
+                answer = self.host.publish_video("movie.mp4", self.host.video("movie.mp4"))
+        self.assertEqual(logs.output, [
+            "WARNING:artifact_publisher:artifact_publisher begin_received",
+            "WARNING:artifact_publisher:artifact_publisher put_ok",
+        ])
         self.assertEqual(answer["id"], "done")
+        self.assertEqual(call.call_count, 2)
         call.assert_called_with("publish_video", {"upload_id": "ticket"}, confirmed=True)
         self.assertEqual(conn.request.call_args.args, ("PUT", "/stage/demo?example=1"))
-        conn.getresponse.return_value.status = 307
-        with self.assertRaises(ValueError):
-            host.put("storage.example.org", ticket, None, 6)
-        with self.assertRaises(ValueError):
-            host.put("other.example.org", ticket, None, 6)
-        self.assertEqual(conn.request.call_count, 2)
+        conn.request.assert_called_once()
+
+    @patch.object(host, "HTTPSConnection")
+    def test_video_failure_stops_without_disclosing_ticket(self, connection):
+        folder = self.folder / "UALICE"
+        folder.mkdir()
+        (folder / "movie.mp4").write_bytes(b"sample")
+        info = self.host.video("movie.mp4")
+        ticket = dict(upload_id="private-id", headers={"x-amz-meta-manifest": "private-meta"},
+                      upload_url="https://storage.example.org/stage/private-id?token=private")
+
+        def result(data):
+            return {"result": {"structuredContent": data}}
+
+        def check(event, reply, *, detail=None, send=None, receive=None, status=200, code=""):
+            with self.subTest(event=event):
+                self.api.dispatch.reset_mock()
+                self.api.dispatch.side_effect = [reply]
+                connection.reset_mock()
+                conn = connection.return_value = Mock()
+                conn.request.side_effect = send
+                conn.getresponse.side_effect = receive
+                response = conn.getresponse.return_value
+                response.status = status
+                response.read.return_value = (
+                    f"<Error><Code>{code}</Code><Message>private</Message></Error>".encode())
+                with self.assertLogs(level="DEBUG") as logs, self.assertRaises(
+                        (ValueError, OSError)):
+                    self.host.publish_video("movie.mp4", info)
+                prefix = "WARNING:artifact_publisher:artifact_publisher "
+                expected = [prefix + event]
+                if detail:
+                    expected.insert(0, prefix + detail)
+                if event.startswith(("ticket_", "put_")):
+                    expected.insert(0, prefix + "begin_received")
+                self.assertEqual(logs.output, expected)
+                self.api.dispatch.assert_called_once()
+                tool = self.api.dispatch.call_args.args[1]["tool"]
+                self.assertEqual(tool, "Relaypage___begin_video")
+                attempted = event.startswith("put_")
+                self.assertEqual(connection.call_count, int(attempted))
+                self.assertEqual(conn.request.call_count, int(attempted))
+                self.assertEqual(conn.getresponse.call_count, int(attempted and send is None))
+                self.assertEqual(conn.close.call_count, int(attempted))
+                if status in (403, 307):
+                    response.read.assert_called_once_with(4096)
+                else:
+                    response.read.assert_not_called()
+
+        check("gateway_send_failed", OSError("private"))
+        check("gateway_rejected", {"error": "private"})
+        check("tool_error", {"result": {"isError": True, "content": "private"}})
+        check("tool_error", result({"error": "private"}))
+        check("response_invalid", {"result": {"content": [{"type": "text", "text": "private"}]}})
+        check("ticket_invalid", result({}), detail="ticket_empty")
+        check("ticket_invalid", result({"result": ticket}), detail="ticket_wrapped")
+        check("ticket_invalid", result({k: v for k, v in ticket.items() if k != "upload_id"}),
+              detail="ticket_missing_fields")
+        check("ticket_invalid", result(dict(ticket, headers="private")), detail="ticket_headers_text")
+        bad_url = "https://other.example.org/x?private"
+        check("ticket_host_failed", result(dict(ticket, upload_url=bad_url)))
+        check("ticket_headers_failed", result(dict(ticket, headers={"authorization": "private"})))
+        check("put_send_failed", result(ticket), send=OSError("private"))
+        check("put_response_failed", result(ticket), receive=OSError("private"))
+        check("put_rejected 403 AccessDenied", result(ticket), status=403, code="AccessDenied")
+        check("put_rejected 307 other", result(ticket), status=307, code="PrivateCode")
+        check("put_rejected unknown other", result(ticket), status="private", code="AccessDenied")
 
 
 if __name__ == "__main__":

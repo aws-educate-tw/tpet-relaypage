@@ -117,3 +117,23 @@ Gateway client. No token is forwarded to Artifact Publisher. Each preview and cl
 may incur personal credential and public key lookups. Writes have no automatic
 retry. Video publication uses a single HTTPS PUT and separate Gateway calls
 to begin and finalize the upload.
+
+## Investigating an incomplete publication
+
+Check the host's existing logs for `artifact_publisher` events during one
+controlled request. A preview and a click are separate events. A missing
+pending request can indicate a duplicate click, timeout or restart. Check
+the personal list before asking for another preview. Never replay a write.
+
+For video, `begin_received` precedes ticket validation. An incomplete ticket
+stops before sending any bytes. `put_rejected` includes only the HTTP status
+and a recognized storage error category. `put_ok` precedes finalization.
+`write_returned` and `receipt_failed` together mean the host got a result but
+could not deliver it privately. Verify the catalog before taking action.
+Events have no request identifiers, so concurrent requests can interleave.
+
+Keep HTTP debugging off. Never collect raw responses, URLs or headers.
+These events use the existing log sink and may add a few lines of ingestion
+per request. No new infrastructure, permissions or retention changes are
+required. Restore the previous plugin files and restart to roll back.
+Outstanding previews must be requested again after a restart.
