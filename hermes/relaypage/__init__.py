@@ -12,6 +12,8 @@ from time import monotonic
 from .host import Host, require
 from .identity import wire
 
+PRODUCT = "Artifact Publisher"
+TOOL = "publish_artifact"
 CONFIRM, CANCEL = "relaypage_confirm", "relaypage_cancel"
 FIELDS = {
     "get_artifact": {"id"}, "list_my_artifacts": set(), "list_artifacts": set(),
@@ -30,12 +32,13 @@ def slack():
 def private(api, host, text, buttons=None):
     origin = host.origin
     require(0 < len(text) <= 35000)
-    blocks = [{"type": "section", "text": {"type": "plain_text", "emoji": False,
-               "text": text[i:i+2500]}} for i in range(0, len(text), 2500)]
+    blocks = [{"type": "header", "text": {"type": "plain_text", "text": PRODUCT}}]
+    blocks.extend({"type": "section", "text": {"type": "plain_text", "emoji": False,
+                   "text": text[i:i+2500]}} for i in range(0, len(text), 2500))
     if buttons:
         blocks.append({"type": "actions", "elements": buttons})
     sent = api.chat_postEphemeral(channel=origin["channel"], user=origin["user"],
-                                  thread_ts=origin["thread"], text="Relaypage", blocks=blocks)
+                                  thread_ts=origin["thread"], text=PRODUCT, blocks=blocks)
     require(sent.get("ok"))
 
 
@@ -228,13 +231,18 @@ def register(ctx):
         visibility={"type": "string", "enum": ["private", "public"]},
         expires_at={"type": ["string", "null"], "description": "UTC whole seconds or null to clear."},
         on_expire={"type": "string", "enum": ["archive", "delete"]})
-    ctx.register_tool(name="relaypage", toolset="agentcore", handler=lambda args, **kw: run(config, args),
-                      schema={"name": "relaypage", "description": (
-                          "Manage Relaypage links for the current Slack member. Publish with title and html "
-                          "or path. Default private. Require an explicit public request. For get_artifact, "
-                          "pass an ID or exact viewer URL in id. Legacy lookup is admin-only. Revoke "
-                          "or update with id and current revision. Writes require a private confirmation. "
-                          "Never repeat results in the thread or retry an uncertain write."),
+    ctx.register_tool(name=TOOL, toolset="agentcore", handler=lambda args, **kw: run(config, args),
+                      schema={"name": TOOL, "description": (
+                          "Artifact Publisher for the current Slack member. Use for requests in English or "
+                          "Chinese to share a page or video by link, even without a product name. "
+                          "Use publish_html with title and html or publish_video with title and path. "
+                          "Default private. Require an explicit public request. Use list_my_artifacts for "
+                          "personal links or list_artifacts for an administrator's global list. Find the "
+                          "requester via get_artifact with an ID or exact viewer URL in id. Legacy lookup "
+                          "is admin-only. Use update_expiration or revoke_artifact with id and current "
+                          "revision. Set expires_at to null to clear a deadline. All writes need the "
+                          "requester's private confirmation. Never repeat results in the thread or retry "
+                          "an uncertain write."),
                           "parameters": {"type": "object", "additionalProperties": False,
                                          "properties": properties, "required": ["action"]}})
     for action in (CONFIRM, CANCEL):

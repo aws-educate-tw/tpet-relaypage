@@ -1,9 +1,29 @@
-# Private Slack approvals for Relaypage
+# Private Slack approvals for Artifact Publisher
 
-This optional directory plugin adds a single `relaypage` tool to an existing
+This optional directory plugin adds a single `publish_artifact` tool to an existing
 Hermes Slack installation. Personal sign-in and active membership are required.
 The model receives a status. Only the requester sees previews, links, list
 results and provenance in ephemeral messages in the original conversation.
+
+Ask your agent to "Publish a private page explaining this example" or
+"List my artifacts". See [all seven actions](../docs/agentcore.md#tool-contract).
+
+## Upgrade from v0.2.0
+
+1. Replace the old tool name `relaypage` in agent instructions and tool
+   allowlists with `publish_artifact`. Keep the same `action` arguments.
+   There is one model-facing tool. Existing viewer links remain valid
+   under their original access and expiry rules.
+2. Keep the internal plugin ID and directory `relaypage` and the reserved
+   Gateway target `Relaypage`. Existing host settings, signing keys and
+   Slack interaction IDs stay in place.
+3. Allow pending approvals to finish or expire. Back up the current four
+   plugin files outside the plugin directory. Replace them with the reviewed
+   files from this release, restart Hermes and refresh tool discovery.
+4. Verify a single `publish_artifact` tool, a successful personal lookup
+   and an Artifact Publisher heading in a private preview. Cancel the
+   preview. To roll back this upgrade, restore the prior files and tool
+   allowlists, then restart and verify discovery again.
 
 ## Prerequisites
 
@@ -93,7 +113,7 @@ in a shared pool. Check these outcomes before declaring the integration live.
 
 The host obtains the subject in process from an existing personal session.
 It verifies the token against issuer keys, then dispatches through the existing
-Gateway client. No token is forwarded to Relaypage. Each preview and click
+Gateway client. No token is forwarded to Artifact Publisher. Each preview and click
 may incur personal credential and public key lookups. Writes have no automatic
 retry. Video publication uses a single HTTPS PUT and separate Gateway calls
 to begin and finalize the upload.
