@@ -97,7 +97,7 @@ jobs:
     if: >-
       success() && github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
-      github.repository == 'aws-educate-tw/tpet-relaypage'
+      github.repository == 'aws-educate-tw/tpet-artifact-publisher'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     permissions:

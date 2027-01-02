@@ -44,6 +44,7 @@ class Publication(unittest.TestCase):
             self.assertIsNone(self.record)
             self.assertEqual(payload["target_commitish"], SHA)
             self.assertEqual(payload["tag_name"], TAG)
+            self.assertEqual(payload["name"], f"Artifact Publisher {TAG}")
             self.assertEqual(self.tag, SHA)
             self.record = {"tag_name": TAG, "draft": False, "prerelease": False}
             return self.record
