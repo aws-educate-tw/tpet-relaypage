@@ -103,7 +103,7 @@ variable "archive_retention_days" {
 }
 
 variable "agentcore" {
-  description = "Existing JWT Gateway enforcing group membership and Cedar policy. Keep inputs private. Enable only after staging the signed host integration."
+  description = "A non-null object provisions the catalog and tools runtime. Keep enabled false to block invocations during staging and preserve managed links during suspension."
   default     = null
   type = object({
     enabled          = optional(bool, false)

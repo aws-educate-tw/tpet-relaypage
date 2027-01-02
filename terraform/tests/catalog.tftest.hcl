@@ -77,6 +77,7 @@ run "private_catalog" {
   }
   assert {
     condition = (
+      local.tools_concurrency == 0 && contains(keys(aws_iam_role_policy.logs), "tools") &&
       local.environments.gateway.RELAYPAGE_TABLE == local.tools_env.RELAYPAGE_TABLE &&
       local.environments.cleanup.RELAYPAGE_TABLE == local.tools_env.RELAYPAGE_TABLE &&
       local.tools_env.RELAYPAGE_RECEIPTS == aws_dynamodb_table.receipts[0].name &&

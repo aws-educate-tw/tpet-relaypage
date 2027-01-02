@@ -1,4 +1,6 @@
 locals {
+  tools_concurrency = try(var.agentcore.enabled, false) ? -1 : 0
+
   function_names = concat(["gateway", "cleanup"], var.agentcore == null ? [] : ["tools"])
   catalog_env    = var.agentcore == null ? {} : { RELAYPAGE_TABLE = aws_dynamodb_table.catalog[0].name }
   environments = {
@@ -69,6 +71,8 @@ module "tools" {
   source  = "terraform-aws-modules/lambda/aws"
   version = "8.13.4"
   count   = var.agentcore == null ? 0 : 1
+
+  reserved_concurrent_executions = local.tools_concurrency
 
   function_name           = "${local.name}-tools-image"
   timeout                 = 30

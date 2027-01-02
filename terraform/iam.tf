@@ -1,5 +1,5 @@
 resource "aws_iam_role" "function" {
-  for_each = aws_cloudwatch_log_group.function
+  for_each = toset(local.function_names)
   name     = "${local.name}-${var.aws_region}-${each.key}"
 
   assume_role_policy = jsonencode({
@@ -13,6 +13,7 @@ resource "aws_iam_role" "function" {
 }
 
 resource "aws_iam_role_policy" "logs" {
+  # Include the optional tools role and scope its writes to its own log group.
   for_each = aws_iam_role.function
   name     = "write-own-logs"
   role     = each.value.id
