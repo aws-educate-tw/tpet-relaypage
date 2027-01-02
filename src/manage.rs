@@ -68,8 +68,11 @@ pub async fn manage(v: &Verified, db: &dyn Catalog, base: &str) -> Result<Value>
                 .await?;
             let mut items = Vec::new();
             for row in page.items {
+                // An issuer migration can leave older records on the same page.
+                if row.source.issuer != v.source.issuer {
+                    continue;
+                }
                 row.authorize(&v.owner, !own && v.admin)?;
-                ensure!(row.source.issuer == v.source.issuer, "wrong issuer");
                 items.push(summary(&row, base));
             }
             return Ok(json!({"items":items,"cursor":page.cursor}));

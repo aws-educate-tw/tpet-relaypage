@@ -31,8 +31,8 @@ impl Catalog for Db {
         Ok(())
     }
 
-    async fn list(&self, owner: Option<&str>, _: Option<&str>) -> Result<Page> {
-        let items = self
+    async fn list(&self, owner: Option<&str>, cursor: Option<&str>) -> Result<Page> {
+        let mut items: Vec<_> = self
             .0
             .lock()
             .unwrap()
@@ -40,9 +40,15 @@ impl Catalog for Db {
             .filter(|r| owner.is_none_or(|o| o == r.owner))
             .into_iter()
             .collect();
+        let mixed = cursor == Some("mixed");
+        if mixed && let Some(mut old) = items.first().cloned() {
+            old.source.issuer = "previous".into();
+            old.id = format!("9999999999m{}", random_hex());
+            items.insert(0, old);
+        }
         Ok(Page {
             items,
-            cursor: None,
+            cursor: mixed.then(|| "next".into()),
         })
     }
 
@@ -138,4 +144,21 @@ async fn edit_requires_exact_revision_and_cannot_reopen_a_revocation() {
     v.public = true;
     v.args = json!({"id":id,"revision":5,"expires_at":null});
     assert!(call(&v).await.is_err());
+}
+
+#[tokio::test]
+async fn lists_skip_foreign_issuers_and_keep_the_next_cursor() {
+    let (id, db) = fixture();
+    for tool in ["list_my_artifacts", "list_artifacts"] {
+        let mut v = verified(tool, json!({"cursor":"mixed"}));
+        v.admin = tool == "list_artifacts";
+        let page = manage(&v, &db, BASE).await.unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["id"], id);
+        assert_eq!(page["cursor"], "next");
+        v.source.issuer = "unrelated".into();
+        let empty = manage(&v, &db, BASE).await.unwrap();
+        assert_eq!(empty["items"], json!([]));
+        assert_eq!(empty["cursor"], "next");
+    }
 }
