@@ -47,3 +47,14 @@
 - Use synthetic pages and media. Test both visibility modes, seeking, expiry,
   archive and deletion. Keep login checks with the authorized reader. Record
   any unverified steps and never request passwords, cookies or login codes.
+
+## Agent skills
+
+Follow the working agreements above when using engineering skills.
+
+- Before you create, read or change an issue or PR, read
+  [the issue tracker guide](docs/agents/issue-tracker.md).
+- Before you apply a triage label, read
+  [the label mapping](docs/agents/triage-labels.md).
+- Before you name a domain concept, read
+  [the domain guide](docs/agents/domain.md).
