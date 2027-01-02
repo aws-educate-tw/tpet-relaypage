@@ -1,4 +1,4 @@
-use crate::{App, model::*};
+use crate::{App, catalog, model::*};
 use axum::{
     body::{Body, Bytes},
     extract::{Path, State},
@@ -81,12 +81,38 @@ async fn access(
     app: &App,
     id: &str,
     headers: &HeaderMap,
-) -> Result<crate::storage::Object, Response> {
-    if !valid_id(id) {
+    redirect: bool,
+) -> Result<(crate::storage::Object, i64), Response> {
+    if !catalog::viewer_id(id) {
         return Err(Status::NOT_FOUND.into_response());
     }
-    if expired(id, Utc::now().timestamp()) {
+    let (expected, deadline) = if catalog::managed_id(id) {
+        let row = app
+            .catalog
+            .as_ref()
+            .ok_or_else(|| Status::SERVICE_UNAVAILABLE.into_response())?
+            .get(id)
+            .await
+            .map_err(|_| Status::SERVICE_UNAVAILABLE.into_response())?
+            .ok_or_else(|| Status::NOT_FOUND.into_response())?;
+        if row.id != id || row.status == catalog::Status::Pending {
+            return Err(Status::NOT_FOUND.into_response());
+        }
+        if !row.visible(Utc::now().timestamp()) {
+            return Err(Status::GONE.into_response());
+        }
+        if row.expires_at.is_some_and(|t| t >= NEVER) {
+            return Err(Status::SERVICE_UNAVAILABLE.into_response());
+        }
+        (Some(row.manifest), row.expires_at.unwrap_or(NEVER))
+    } else {
+        (None, id[..10].parse::<i64>().unwrap())
+    };
+    if deadline <= Utc::now().timestamp() {
         return Err(Status::GONE.into_response());
+    }
+    if redirect {
+        return Err(Redirect::to(&format!("{}/v/{id}", app.origin)).into_response());
     }
     let object = app
         .store
@@ -94,6 +120,9 @@ async fn access(
         .await
         .map_err(|_| Status::SERVICE_UNAVAILABLE.into_response())?
         .ok_or_else(|| Status::NOT_FOUND.into_response())?;
+    if expected.is_some_and(|m| m != object.manifest) {
+        return Err(Status::SERVICE_UNAVAILABLE.into_response());
+    }
     match object.manifest.visibility {
         Visibility::Public if !app.public => return Err(Status::NOT_FOUND.into_response()),
         Visibility::Private => {
@@ -114,10 +143,10 @@ async fn access(
         }
         Visibility::Public => {}
     }
-    if expired(id, Utc::now().timestamp()) {
+    if deadline <= Utc::now().timestamp() {
         return Err(Status::GONE.into_response());
     }
-    Ok(object)
+    Ok((object, deadline))
 }
 
 pub async fn page(
@@ -129,15 +158,11 @@ pub async fn page(
     // Start login on the callback host so its host-only flow cookie survives.
     // Staging and rollback use the API host. This marker never grants access.
     let via_edge = headers.get("x-relaypage-edge").is_some_and(|v| v == "1");
-    if method == Method::GET
+    let redirect = method == Method::GET
         && app
             .viewer_via_edge
-            .is_some_and(|expected| expected != via_edge)
-        && !expired(&id, Utc::now().timestamp())
-    {
-        return Ok(Redirect::to(&format!("{}/v/{id}", app.origin)).into_response());
-    }
-    let object = access(&app, &id, &headers).await?;
+            .is_some_and(|expected| expected != via_edge);
+    let (object, deadline) = access(&app, &id, &headers, redirect).await?;
     let meta = object.manifest;
     let body = match meta.kind {
         Kind::Html => {
@@ -159,7 +184,7 @@ pub async fn page(
         Visibility::Public => "Public",
         Visibility::Private => "Private",
     };
-    let deadline = match id[..10].parse::<i64>().unwrap() {
+    let deadline = match deadline {
         NEVER => String::new(),
         t => format!(
             "Expires {}",
@@ -210,7 +235,7 @@ pub async fn media(
     method: Method,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
-    let object = access(&app, &id, &headers).await.map_err(|r| {
+    let (object, _) = access(&app, &id, &headers, false).await.map_err(|r| {
         if r.status().is_redirection() {
             Status::FORBIDDEN.into_response()
         } else {

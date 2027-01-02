@@ -27,7 +27,7 @@ pub enum Status {
 }
 
 /// Private provenance, never part of the public S3 upload or viewer response.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Source {
     pub issuer: String,
     pub client_id: String,
@@ -61,6 +61,9 @@ pub struct Record {
     pub expires_at: Option<i64>,
     pub on_expire: Retention,
     pub changes: Vec<Change>,
+    /// Durable receipt before deleting a live object. A retry need not read a missing key.
+    #[serde(default)]
+    pub archive_copied: bool,
     pub retired_at: Option<i64>,
 }
 
@@ -214,6 +217,7 @@ mod tests {
             expires_at: Some(50),
             on_expire: Retention::Archive,
             changes: vec![],
+            archive_copied: false,
             retired_at: None,
         }
     }

@@ -138,6 +138,11 @@ fn signing_fixture() -> (Cognito, Header, EncodingKey) {
 
 #[tokio::test]
 async fn callback_exchanges_the_code_and_opens_the_original_view() {
+    check_callback(ID).await;
+    check_callback("9999999999m0123456789abcdef0123456789abcdef").await;
+}
+
+async fn check_callback(id: &str) {
     use axum::{Form, Json, Router, routing::post};
     use std::collections::HashMap;
 
@@ -151,7 +156,7 @@ async fn callback_exchanges_the_code_and_opens_the_original_view() {
         .build()
         .unwrap();
     let auth = Auth(Some(Arc::new(provider)));
-    let login = auth.authorize(&HeaderMap::new(), ID).await.unwrap_err();
+    let login = auth.authorize(&HeaderMap::new(), id).await.unwrap_err();
     let flow = login.headers()[SET_COOKIE]
         .to_str()
         .unwrap()
@@ -188,7 +193,7 @@ async fn callback_exchanges_the_code_and_opens_the_original_view() {
     let response = auth.callback(&with_cookie(flow), &query).await;
     server.abort();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert_eq!(response.headers()[LOCATION], format!("/v/{ID}"));
+    assert_eq!(response.headers()[LOCATION], format!("/v/{id}"));
     let mut cookies = response
         .headers()
         .get_all(SET_COOKIE)
@@ -199,7 +204,7 @@ async fn callback_exchanges_the_code_and_opens_the_original_view() {
     let cleared = cookies.next().unwrap();
     assert!(cleared.starts_with(FLOW) && cleared.contains("Max-Age=0"));
     let reader = with_cookie(session.split(';').next().unwrap());
-    assert!(auth.authorize(&reader, ID).await.is_ok());
+    assert!(auth.authorize(&reader, id).await.is_ok());
 }
 
 #[tokio::test]
