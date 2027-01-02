@@ -1,12 +1,12 @@
-# tpet-relaypage
+# Artifact Publisher
 
 Publish a standalone HTML explanation or an MP4 from an AI agent and share one
 link. A private review opens behind Amazon Cognito. A news explainer can open
 for anyone with the URL. Each link can expire on its own schedule.
 
-![A fictional search performance review displayed by Relaypage](examples/preview.png)
+[![Artifact Publisher showing a fictional search performance review](examples/preview.svg)](examples/explainer.html)
 
-The agent writes the page or produces the video. Two Rust tools publish it via
+The agent writes the page or produces the video. The Rust server publishes it via
 the [Model Context Protocol](https://modelcontextprotocol.io/) over stdio.
 The hosted gateway runs on AWS Lambda. You bring a Cognito user pool and a
 dedicated public app client.
@@ -15,7 +15,15 @@ For **per-person attribution and link management**, connect the optional
 [AgentCore Gateway target](docs/agentcore.md) to an existing Slack host.
 Members sign in once, review a private preview and confirm publication.
 They can then ask who requested a link, change its deadline or revoke it.
+For example, ask your agent to “Publish a private HTML summary of this
+review with Artifact Publisher and delete it on Friday.” Check the date
+and audience before confirming in Slack.
 
+**Upgrading from Relaypage?** Change the Git remote to
+`https://github.com/aws-educate-tw/tpet-artifact-publisher.git` or its SSH
+equivalent. Existing viewer URLs and login settings stay the same.
+See the [stdio guide](docs/mcp.md) and [Slack host guide](hermes/README.md)
+for client compatibility and setup.
 
 ## Try it without AWS
 
@@ -35,27 +43,32 @@ command tracing off. This example enables public **loopback** links so you can
 view [the sample HTML](examples/explainer.html) without a cloud account.
 
 ```sh
-export RELAYPAGE_TOKEN="$(openssl rand -hex 32)"
-export RELAYPAGE_URL=http://127.0.0.1:8787
-export RELAYPAGE_ALLOW_PUBLIC=true
-RELAYPAGE_PUBLIC_ENABLED=true target/debug/relaypage &
+export ARTIFACT_PUBLISHER_TOKEN="$(openssl rand -hex 32)"
+export ARTIFACT_PUBLISHER_URL=http://127.0.0.1:8787
+export ARTIFACT_PUBLISHER_ALLOW_PUBLIC=true
+RELAYPAGE_TOKEN="$ARTIFACT_PUBLISHER_TOKEN" RELAYPAGE_PUBLIC_ENABLED=true target/debug/relaypage &
 gateway_pid=$!
-# Launch your MCP client from this shell with target/debug/relaypage-mcp configured.
+# Launch your MCP client from this shell with target/debug/artifact-publisher-mcp configured.
 # Stop the in-memory gateway when finished.
 # kill "$gateway_pid"
 ```
 
 The client must pass the three exported variables to its MCP subprocess. Set
-`RELAYPAGE_ROOT` to a dedicated MP4 export directory for video. Keep the token
+`ARTIFACT_PUBLISHER_ROOT` to a dedicated MP4 export directory for video. Keep the token
 out of chat. Private access is denied locally unless you configure the test
 reader described in [the protocol guide](docs/protocol.md). Never expose this
 in-memory server through a tunnel or reverse proxy.
 
 ## What the agent calls
 
+With [stdio MCP](docs/mcp.md), call `publish_artifact` with exactly one
+of `html` or `path`. The optional [Slack tool](docs/agentcore.md#tool-contract)
+uses the same name with a separate `action` field and a personal session.
+The following example is for stdio.
+
 ```json
 {
-  "name": "publish_html",
+  "name": "publish_artifact",
   "arguments": {
     "html": "<main><h1>Review summary</h1><p>Search now uses the product index.</p></main>",
     "expires_at": "2030-06-01T12:00:00Z",
@@ -64,12 +77,12 @@ in-memory server through a tunnel or reverse proxy.
 }
 ```
 
-| Tool | Input | Result |
+| Stdio argument | Input | Result |
 | --- | --- | --- |
-| `publish_html` | A static UTF-8 page up to 512 KiB | A sandboxed page with inline CSS and embedded raster images |
-| `publish_video` | An approved MP4 filename up to 100 MiB | A player with byte-range seeking |
+| `html` | A static UTF-8 page up to 512 KiB | A sandboxed page with inline CSS and embedded raster images |
+| `path` | An approved MP4 filename up to 100 MiB | A player with byte-range seeking |
 
-Each tool returns a viewer URL. The default visibility is `private`. To share
+The tool returns a viewer URL. The default visibility is `private`. To share
 publicly, the deployment must permit public access, the publisher must have a
 public grant, the MCP process must opt in and the call must specify
 `"visibility": "public"`. Anyone with such a link can copy the content.
@@ -99,7 +112,7 @@ and [the access and retention model](docs/protocol.md).
 
 ## Contributing
 
-Search [GitHub Issues](https://github.com/aws-educate-tw/tpet-relaypage/issues)
+Search [GitHub Issues](https://github.com/aws-educate-tw/tpet-artifact-publisher/issues)
 before opening a proposal. Follow [the contribution rules](AGENTS.md). Include
 only synthetic examples and redacted test evidence.
 
