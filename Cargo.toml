@@ -1,6 +1,6 @@
 [package]
 name = "tpet-artifact-publisher"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 license = "MIT"
 description = "Publish access-controlled HTML and MP4 links from an MCP client"

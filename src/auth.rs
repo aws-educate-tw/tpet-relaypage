@@ -28,6 +28,31 @@ const FLOW: &str = "__Host-relaypage-flow";
 const SESSION: &str = "__Host-relaypage-id";
 const LOGIN_TTL: u64 = 300;
 
+// Only fieldless variants may reach the log. Provider errors can contain secrets.
+#[derive(Debug, PartialEq, Eq)]
+enum Denial {
+    MissingFlow,
+    InvalidFlow,
+    ExpiredFlow,
+    DuplicateParameter,
+    ProviderDeclined,
+    StateMismatch,
+    MissingCode,
+    ExchangeTransport,
+    ExchangeStatus,
+    ExchangeResponse,
+    OversizedToken,
+    InvalidHeader,
+    KeyUnavailable,
+    InvalidIssuer,
+    InvalidAudience,
+    TokenTime,
+    ClaimFormat,
+    InvalidToken,
+    MissingGroup,
+    NonceMismatch,
+}
+
 #[derive(Clone, Default)]
 pub struct Auth(Option<Arc<Cognito>>);
 
@@ -94,14 +119,14 @@ impl Auth {
     }
 
     pub async fn callback(&self, headers: &HeaderMap, query: &str) -> Response {
-        let mut response = if let (Some(provider), Some(flow)) = (&self.0, cookie(headers, FLOW)) {
-            provider
-                .complete(flow, query)
-                .await
-                .unwrap_or_else(|_| StatusCode::FORBIDDEN.into_response())
-        } else {
-            StatusCode::FORBIDDEN.into_response()
+        let result = match (&self.0, cookie(headers, FLOW)) {
+            (Some(provider), Some(flow)) => provider.complete(flow, query).await,
+            _ => Err(Denial::MissingFlow),
         };
+        let mut response = result.unwrap_or_else(|reason| {
+            eprintln!("viewer_callback_denied {reason:?}");
+            StatusCode::FORBIDDEN.into_response()
+        });
         set_cookie(&mut response, FLOW, "", 0);
         response
     }
@@ -174,7 +199,7 @@ impl Cognito {
         response
     }
 
-    async fn complete(&self, flow: &str, query: &str) -> Result<Response> {
+    async fn complete(&self, flow: &str, query: &str) -> Result<Response, Denial> {
         #[derive(Deserialize)]
         struct Tokens {
             id_token: String,
@@ -184,31 +209,36 @@ impl Cognito {
             .split('.')
             .collect::<Vec<_>>()
             .try_into()
-            .ok()
-            .context("invalid login")?;
-        ensure!(
-            crate::catalog::viewer_id(id) && until.parse::<u64>()? > get_current_timestamp(),
-            "invalid login"
-        );
-        ensure!(
-            [state, verifier, nonce].iter().all(|v| v.len() == 43),
-            "invalid login"
-        );
+            .map_err(|_| Denial::InvalidFlow)?;
+        if !crate::catalog::viewer_id(id) || [state, verifier, nonce].iter().any(|v| v.len() != 43)
+        {
+            return Err(Denial::InvalidFlow);
+        }
+        if until.parse::<u64>().map_err(|_| Denial::InvalidFlow)? <= get_current_timestamp() {
+            return Err(Denial::ExpiredFlow);
+        }
         let mut code = None;
         let mut returned_state = None;
         for (name, value) in form_urlencoded::parse(query.as_bytes()) {
             match name.as_ref() {
-                "code" => ensure!(code.replace(value).is_none(), "duplicate code"),
-                "state" => ensure!(returned_state.replace(value).is_none(), "duplicate state"),
-                "error" => anyhow::bail!("login declined"),
+                "code" if code.is_none() => code = Some(value),
+                "state" if returned_state.is_none() => returned_state = Some(value),
+                "code" | "state" => return Err(Denial::DuplicateParameter),
+                "error" => return Err(Denial::ProviderDeclined),
                 _ => {}
             }
         }
-        ensure!(returned_state.as_deref() == Some(state), "invalid state");
-        let code = code.filter(|v| !v.is_empty()).context("missing code")?;
+        if returned_state.as_deref() != Some(state) {
+            return Err(Denial::StateMismatch);
+        }
+        let code = code.filter(|v| !v.is_empty()).ok_or(Denial::MissingCode)?;
         let tokens = self
             .http
-            .post(self.domain.join("/oauth2/token")?)
+            .post(
+                self.domain
+                    .join("/oauth2/token")
+                    .map_err(|_| Denial::ExchangeTransport)?,
+            )
             .form(&[
                 ("grant_type", "authorization_code"),
                 ("client_id", &self.client_id),
@@ -217,44 +247,68 @@ impl Cognito {
                 ("code_verifier", verifier),
             ])
             .send()
-            .await?
-            .error_for_status()?
+            .await
+            .map_err(|_| Denial::ExchangeTransport)?
+            .error_for_status()
+            .map_err(|_| Denial::ExchangeStatus)?
             .json::<Tokens>()
-            .await?;
+            .await
+            .map_err(|_| Denial::ExchangeResponse)?;
 
         self.session(&tokens.id_token, nonce, id).await
     }
 
-    async fn session(&self, token: &str, nonce: &str, id: &str) -> Result<Response> {
+    async fn session(&self, token: &str, nonce: &str, id: &str) -> Result<Response, Denial> {
         let claims = self.verify(token).await?;
-        ensure!(claims.nonce == nonce, "invalid nonce");
+        if claims.nonce != nonce {
+            return Err(Denial::NonceMismatch);
+        }
         let mut response = Redirect::to(&format!("/v/{id}")).into_response();
         let remaining = claims.exp.saturating_sub(get_current_timestamp());
         set_cookie(&mut response, SESSION, token, remaining);
         Ok(response)
     }
 
-    async fn verify(&self, jwt: &str) -> Result<Claims> {
-        ensure!(jwt.len() <= 3800, "ID token too large for a cookie");
-        let header = decode_header(jwt)?;
-        ensure!(header.alg == Algorithm::RS256, "expected RS256");
-        let key = self.key(&header.kid.context("missing key id")?).await?;
+    async fn verify(&self, jwt: &str) -> Result<Claims, Denial> {
+        use jsonwebtoken::errors::ErrorKind;
+        if jwt.len() > 3800 {
+            return Err(Denial::OversizedToken);
+        }
+        let header = decode_header(jwt).map_err(|_| Denial::InvalidHeader)?;
+        if header.alg != Algorithm::RS256 {
+            return Err(Denial::InvalidHeader);
+        }
+        let key = self
+            .key(&header.kid.ok_or(Denial::InvalidHeader)?)
+            .await
+            .map_err(|_| Denial::KeyUnavailable)?;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         validation.set_issuer(&[&self.issuer]);
         validation.set_audience(&[&self.client_id]);
         validation.leeway = 0;
         validation.validate_nbf = true;
-        let claims = decode::<Claims>(jwt, &key, &validation)?.claims;
-        ensure!(
-            claims.token_use == "id"
-                && !claims.sub.is_empty()
-                && !claims.nonce.is_empty()
-                && claims.exp > get_current_timestamp(),
-            "invalid ID token"
-        );
-        if let Some(group) = &self.group {
-            ensure!(claims.groups.contains(group), "missing group");
+        let claims = decode::<Claims>(jwt, &key, &validation)
+            .map_err(|error| match error.kind() {
+                ErrorKind::InvalidIssuer => Denial::InvalidIssuer,
+                ErrorKind::InvalidAudience => Denial::InvalidAudience,
+                ErrorKind::ExpiredSignature | ErrorKind::ImmatureSignature => Denial::TokenTime,
+                ErrorKind::Json(_) | ErrorKind::MissingRequiredClaim(_) => Denial::ClaimFormat,
+                _ => Denial::InvalidToken,
+            })?
+            .claims;
+        if claims.token_use != "id" || claims.sub.is_empty() || claims.nonce.is_empty() {
+            return Err(Denial::InvalidToken);
+        }
+        if claims.exp <= get_current_timestamp() {
+            return Err(Denial::TokenTime);
+        }
+        if self
+            .group
+            .as_ref()
+            .is_some_and(|group| !claims.groups.contains(group))
+        {
+            return Err(Denial::MissingGroup);
         }
         Ok(claims)
     }
