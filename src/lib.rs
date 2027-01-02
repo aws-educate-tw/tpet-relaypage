@@ -3,3 +3,6 @@ pub mod model;
 
 #[cfg(feature = "gateway")]
 pub mod catalog;
+
+#[cfg(feature = "cloud")]
+pub mod dynamo;

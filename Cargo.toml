@@ -19,9 +19,9 @@ required-features = ["mcp"]
 
 [features]
 default = ["gateway", "mcp"]
-gateway = ["dep:ammonia", "dep:axum", "dep:jsonwebtoken", "dep:rand", "dep:subtle", "dep:async-trait"]
+gateway = ["dep:ammonia", "dep:axum", "dep:jsonwebtoken", "dep:rand", "dep:subtle", "dep:async-trait", "dep:ring"]
 mcp = ["dep:rmcp", "dep:rustix", "dep:schemars", "dep:tokio-util"]
-cloud = ["gateway", "dep:aws-config", "dep:aws-sdk-s3", "dep:lambda_http", "dep:lambda_runtime"]
+cloud = ["gateway", "dep:aws-config", "dep:aws-sdk-dynamodb", "dep:aws-sdk-s3", "dep:lambda_http", "dep:lambda_runtime"]
 
 [dependencies]
 anyhow = "1"
@@ -40,6 +40,7 @@ async-trait = { version = "0.1", optional = true }
 axum = { version = "0.8", optional = true }
 jsonwebtoken = { version = "9.3", optional = true }
 rand = { version = "0.8", optional = true }
+ring = { version = "0.17", optional = true }
 subtle = { version = "2", optional = true }
 
 rmcp = { version = "1.8", features = ["server", "macros", "transport-io"], optional = true }
@@ -48,6 +49,7 @@ schemars = { version = "1", optional = true }
 tokio-util = { version = "0.7", features = ["io"], optional = true }
 
 aws-config = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
+aws-sdk-dynamodb = { version = "=1.146.0", default-features = false, features = ["rt-tokio", "default-https-client"], optional = true }
 aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "rustls", "default-https-client"], optional = true }
 lambda_http = { version = "1", default-features = false, features = ["apigw_http"], optional = true }
 lambda_runtime = { version = "1", optional = true }
