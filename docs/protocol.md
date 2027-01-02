@@ -40,7 +40,7 @@ are marked `no-store`. No viewer receives an S3 download URL.
 
 HTML is sanitized as a fragment, escaped into a sandboxed iframe with an
 opaque origin and restricted by Content Security Policy. Use a dedicated
-host for Relaypage. Never serve uploaded markup as a standalone HTML response.
+host for Artifact Publisher. Never serve uploaded markup as a standalone HTML response.
 The viewer shares its host with the API, while the embedded document cannot
 access that host's cookies or DOM. The browser must support iframe sandboxing
 and CSP. Scripts, forms, navigation, remote resources and nested frames are

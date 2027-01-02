@@ -1,4 +1,16 @@
-# Operating Relaypage on AWS
+# Operating Artifact Publisher on AWS
+
+## Upgrading from Relaypage
+
+Keep your backend, environment, hostname, callbacks and existing resource
+names. The repository and ownership tags change. The `relaypage` resource
+prefix, Lambda executable, gateway environment variables, edge header,
+cookies and reserved `Relaypage` target remain stable. Do not rename state
+entries or create a new target. Check for in-place tag and image updates,
+then verify the old URLs, sign-in redirects and expiration behavior. Stop
+if a plan would replace any deployed AWS resource.
+
+## Base stack
 
 The base stack uses one HTTP API, two on-demand arm64 Lambda functions, one private S3 bucket and an hourly EventBridge rule. Both functions use the same executable. The gateway handles HTTP requests, including authorization for every new video range. The retention function runs with a separate role and has no HTTP route. The stack expects an existing [Cognito user pool and dedicated public app client](identity.md).
 
@@ -89,9 +101,12 @@ commit your real hostname, zone or certificate ARN.
    dedicated Cognito app client. Keep the previous callback during transition.
    Complete any runtime migration separately before switching viewer hosts.
 4. Pause publishers, set `stage_custom_domain = false` and review the new plan.
-   After an authorized apply, set each MCP client's `RELAYPAGE_URL` to the
-   `url` output and restart it. A mismatched client can report failure after
-   publication. Test new links, old links and login before resuming publishers.
+   After an authorized apply, set the MCP origin to the `url` output and
+   restart the client. Use `ARTIFACT_PUBLISHER_URL` or keep `RELAYPAGE_URL`
+   for a [legacy configuration](mcp.md#upgrading-an-existing-client). Migrate
+   all configured MCP settings together. A mismatched client can report
+   failure after publication. Test new links, old links and login before
+   resuming publishers.
 
 Old viewer links redirect to the configured hostname before sign-in. The
 host-only cookie and callback must share that origin. Reopen the original
@@ -161,7 +176,7 @@ is useful for a fleet with shared runtime updates. Here both functions run the s
 ## Prepare a deployment
 
 1. Start Docker and verify the clean source revision and intended AWS Region. Use an isolated working directory for each environment.
-2. Create an independent, high-entropy token for each trusted publisher, using at least 32 random bytes. Store each token in the corresponding [agent's secret store](mcp.md). The private Terraform input takes only the lowercase SHA-256 hex digest of the exact token string, with no trailing newline. For an already injected token, compute the digest with `printf '%s' "$RELAYPAGE_TOKEN" | openssl dgst -sha256` in a private shell with tracing disabled.
+2. Create an independent, high-entropy token for each trusted publisher, using at least 32 random bytes. Store each token in the corresponding [agent's secret store](mcp.md). The private Terraform input takes only the lowercase SHA-256 hex digest of the exact token string, with no trailing newline. In a private shell with tracing disabled, check the injected value before hashing it. For the current MCP configuration, use `(set -eu && test -n "$ARTIFACT_PUBLISHER_TOKEN" && printf '%s' "$ARTIFACT_PUBLISHER_TOKEN" | openssl dgst -sha256)`. Use `RELAYPAGE_TOKEN` instead if the entire client configuration still uses the old prefix.
 3. Prepare a private variables file outside the repository. Replace the fictional values below. Add entries to `publishers` using the form `"<digest>" = false` for private-only access. Set a grant to `true` only for publishers approved to share publicly. Up to 32 entries are supported to keep the configuration within [Lambda's environment size limit](https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html). Keep the group restriction when the pool allows outside users to register.
 4. Use separate protected state for each environment. The default local backend writes sensitive data to disk. Keep state, plans, inputs and diagnostic logs private. Use a protected, encrypted backend with locking for shared deployments.
 
@@ -181,11 +196,11 @@ Verify the target account and Region with the deployment identity. Review the sa
 ```sh
 aws sts get-caller-identity
 terraform -chdir=terraform init -lockfile=readonly
-terraform -chdir=terraform plan -var-file="$PRIVATE_DIR/relaypage.tfvars" -out="$PRIVATE_DIR/relaypage.tfplan"
-terraform -chdir=terraform show "$PRIVATE_DIR/relaypage.tfplan"
+terraform -chdir=terraform plan -var-file="$PRIVATE_DIR/artifact-publisher.tfvars" -out="$PRIVATE_DIR/artifact-publisher.tfplan"
+terraform -chdir=terraform show "$PRIVATE_DIR/artifact-publisher.tfplan"
 ```
 
-Check the build inputs and source hash, five default tags, IAM permissions, retention rules, target Region and any replacements or deletions. Apply only the approved plan using `terraform -chdir=terraform apply "$PRIVATE_DIR/relaypage.tfplan"`. Register the exact `callback_url` output with the dedicated app client. Use the `url` output as the MCP gateway origin. The stack does not edit Cognito.
+Check the build inputs and source hash, five default tags, IAM permissions, retention rules, target Region and any replacements or deletions. Apply only the approved plan using `terraform -chdir=terraform apply "$PRIVATE_DIR/artifact-publisher.tfplan"`. Register the exact `callback_url` output with the dedicated app client. Use the `url` output as the MCP gateway origin. The stack does not edit Cognito.
 
 ## Storage and recovery
 
