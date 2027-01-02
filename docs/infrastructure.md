@@ -32,6 +32,33 @@ and detaches catalog access. Deletion protection alone cannot prevent partial
 changes. Preserve permissions and restore a compatible image with the same
 catalog. Verify revoked links stay blocked and cleanup resumes before enabling.
 
+### Register an existing AgentCore Gateway
+
+Use a Gateway in the same account and region. Verify its invocation role,
+enforced policy engine, JWT issuer, required scopes, client and member claim
+before enabling the target. Confirm the role trusts only the intended
+Gateway and has no unrelated invocation grant. Check for overlapping
+permits. Do not expose a new target on a default-allow Gateway. Keep
+`Relaypage` reserved for the trusted host. Exclude tool arguments and
+responses from request logging and traces.
+
+After staging, set `agentcore.enabled = true` in private tfvars and review a
+new plan. Expect the tools Lambda to return to unreserved concurrency.
+Only the configured Gateway role gains invocation of the dedicated function.
+The target accepts signed envelopes. Conditional permits precede guards
+so strict service validation sees an allowed case for each action. Cedar
+guards and permits bind calls to the configured OAuth client and subject
+and restrict the global list to administrators. With no administrators the
+target omits the global listing tool and its policies. Lambda checks signatures,
+freshness, ownership and publication grants independently.
+
+Verify each target and policy is active and test an authorized call through
+the host. Confirm cross-member and unauthenticated requests are denied.
+Monitor Gateway requests, policy evaluation, logs and Lambda usage. On
+failure stop host calls and review a disabled plan. It should remove only
+this integration's permits, guards, target and dedicated invocation grant,
+and throttle the tools function to zero while preserving the catalog.
+
 ## Check the stack without AWS credentials
 
 Use Terraform 1.17.3. The checked-in lock file pins the providers. Initialization downloads providers and the Lambda module. Plan-only tests use mocked AWS and Docker providers.
