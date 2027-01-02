@@ -36,6 +36,12 @@ jobs:
         run: uv run scripts/lint_git.py "$BRANCH" "$BASE..$HEAD_SHA"
       - name: Check source release policy without publishing
         run: uv run scripts/test_release.py
+      - name: Verify offline Hermes fixtures with isolated dependencies
+        run: |
+          cargo build --locked --features cloud --bin relaypage
+          for suite in scripts/test_hermes*.py; do
+            uv run "$suite"
+          done
       - name: Check and test both Rust binaries
         run: |
           rustup show active-toolchain
